@@ -1,6 +1,6 @@
 \section{Использованные возможности стандартов C++20 и C++23}
 
-В таблице~\ref{tab:cpp} перечислены средства C++20/23~[17, 18], использованные в библиотеке, и задачи, которые они решают.
+Средства C++20/23~[17, 18], использованные в библиотеке, перечислены в таблице~\ref{tab:cpp}.
 
 \begin{table}[H]
 \centering
@@ -11,44 +11,19 @@
 \hline
 \textbf{Средство} & \textbf{Ст.} & \textbf{Применение} \\
 \hline
-концепты, \code{requires} & 20 & иерархии групп, колец, мономов, порядков и многочленов \\
-\hline
-ограничения на методах класса & 20 & \code{divmod} есть у \code{UPoly<R>} только при \code{Field<R>}, деление в \code{Zmod<N>} --- только при простом $N$ \\
+концепты, \code{requires}, ограничения на методах & 20 & иерархии концептов; \code{divmod} у \code{UPoly<R>} только при \code{Field<R>}, деление в \code{Zmod<N>} только при простом $N$ \\
 \hline
 \code{consteval}, \code{constexpr} & 20 & проверка простоты модуля и категория \code{Zmod<N>}; вычисления в $GF(p)$ и $S_n$ при компиляции \\
 \hline
-оператор \code{<=>}, умолчания \code{==} & 20 & сравнение мономов в порядке, структурное равенство многочленов \\
+\code{<=>}, \code{std::ranges}, \code{std::format} & 20 & сравнение мономов; \code{ranges::sort}, \code{push\_heap}, \code{views::reverse}; вывод всех типов \\
 \hline
-\code{std::ranges}, \code{std::format} & 20 & \code{ranges::sort}, \code{push\_heap}, \code{lower\_bound} с проекцией, \code{views::reverse}; \code{formatter} для всех типов \\
+\code{static operator()} & 23 & мономиальные порядки как типы-политики без объекта \\
 \hline
-\code{static operator()} & 23 & сравнение мономов в порядке без объекта-порядка \\
+многомерный \code{operator[]} & 23 & коэффициент при мономе: \code{p[2, 0, 1]} \\
 \hline
-многомерный \code{operator[]} & 23 & доступ к коэффициенту: \code{p[2, 0, 1]} \\
-\hline
-\code{std::expected} & 23 & результат разбора строки: многочлен или ошибка с позицией \\
-\hline
-\code{std::print}, форматирование диапазонов & 23 & вывод в демонстрационной программе, печать векторов показателей \\
+\code{std::expected}, \code{std::print} & 23 & результат разбора строки (многочлен или ошибка с позицией); вывод в демонстрации \\
 \hline
 \end{tabular}
 \end{table}
 
-Мономиальный порядок не имеет состояния, поэтому в C++23 он оформляется как тип-политика со статическим оператором вызова, и объект-порядок не стоит ничего:
-\begin{lstlisting}
-struct GRevLex {
-    static constexpr std::string_view name = "grevlex";
-    template<MonomialType M>
-    static constexpr std::strong_ordering compare(const M& a, const M& b,
-                                                  std::size_t lo, std::size_t hi) {
-        if (auto c = detail::range_degree(a, lo, hi) <=> detail::range_degree(b, lo, hi); c != 0)
-            return c;
-        for (std::size_t i = hi; i-- > lo;)
-            if (a[i] != b[i]) return b[i] <=> a[i];   // smaller last exponent wins
-        return std::strong_ordering::equal;
-    }
-    template<MonomialType M>
-    static constexpr std::strong_ordering operator()(const M& a, const M& b) {
-        return compare(a, b, 0, detail::common_size(a, b));
-    }
-};
-\end{lstlisting}
-Функция \code{compare} сравнивает мономы на диапазоне переменных $[lo, hi)$, и из таких функций без дополнительного кода собирается блочный порядок \code{BlockOrder<K, O1, O2>}. Многомерный оператор индексирования позволяет получить коэффициент при $x^2 z$ записью \code{f[2, 0, 1]}. Разбор строки возвращает \code{std::expected<Polynomial, ParseError>}: ошибка ввода --- ожидаемая ситуация, а не исключительная. Наконец, одна частичная специализация \code{std::formatter} для всех типов с методом \code{to\_string} включает многочлены, дроби и числа Boost в \code{std::format} и \code{std::print}: \verb|std::println("gcd = {}", gcd(f, g))|.
+Мономиальный порядок не имеет состояния, поэтому он оформлен как тип со статическим оператором вызова и статической функцией сравнения на диапазоне переменных $[lo, hi)$; из таких функций без дополнительного кода собирается блочный порядок \code{BlockOrder<K, O1, O2>}, а для упакованных мономов в <<родном>> порядке оператор сразу сравнивает машинные слова (раздел~\ref{sec:optimizations}).

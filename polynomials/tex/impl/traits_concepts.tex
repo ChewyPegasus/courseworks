@@ -1,54 +1,33 @@
 \section{Категории алгебр и иерархия концептов}
 
-\subsection{Категории и \code{algebra\_traits}}
+В работе~[29] кольцо описывалось концептами, требующими статических \code{T::zero()} и \code{T::one()}. Это не позволяет использовать готовые типы (встроенные целые, числа Boost), а главное, концепт проверяет наличие операций, но не их смысл: синтаксически $\mathbb{Z}_6$ не отличается от поля $\mathbb{Z}_7$. Решение заимствовано у стандартной библиотеки (виды итераторов) и Boost Graph Library~[19]: свойства типа описываются \emph{тегом категории}, наследуемым в порядке вложения классов колец (\code{ring\_tag} $\to$ \code{commutative\_ring\_tag} $\to$ \code{integral\_domain\_tag} $\to$ \code{gcd\_domain\_tag} $\to$ \code{euclidean\_domain\_tag} $\to$ \code{field\_tag}), а операции, не выражаемые операторами, --- классом свойств \code{algebra\_traits<T>}: категория, характеристика, нуль, единица, \code{divmod}, \code{gcd}, \code{unit\_part}, \code{exact\_div}. Классы библиотеки описывают себя сами (псевдоним \code{algebra\_category}), сторонние типы получают специализации; поверх свойств определены функции \code{zero<T>()}, \code{one<T>()}, \code{from\_int<T>(n)} (гомоморфизм $\mathbb{Z} \to T$) и другие.
 
-В работе~[29] кольцо описывалось концептами, требующими статических функций \code{T::zero()} и \code{T::one()}. Это не позволяет использовать готовые типы (встроенные целые, числа Boost), а главное, концепт проверяет наличие операций, но не их смысл: синтаксически $\mathbb{Z}_6$ не отличается от поля $\mathbb{Z}_7$. Обе проблемы решены так же, как в стандартной библиотеке решён вопрос о видах итераторов, а в Boost Graph Library~[19] (подход которой использовался уже в~[28]) --- о свойствах графов: свойства типа описываются \emph{тегом категории}, а операции, не выражаемые обычными операторами, --- \emph{классом свойств}. Категории наследуются в том же порядке, в каком вложены классы колец:
+Иерархия концептов объединяет обе ветви прежних работ (рисунок~\ref{fig:concepts}); каждый концепт сочетает синтаксическую часть с категорией, например:
 \begin{lstlisting}
-struct ring_tag {};
-struct commutative_ring_tag : ring_tag {};
-struct integral_domain_tag  : commutative_ring_tag {};
-struct gcd_domain_tag       : integral_domain_tag {};
-struct euclidean_domain_tag : gcd_domain_tag {};
-struct field_tag            : euclidean_domain_tag {};
-\end{lstlisting}
-Проверка <<тип --- область целостности>> сводится к \code{std::derived\_from<category, integral\_domain\_tag>}.
-
-Класс \code{algebra\_traits<T>} --- единственная точка настройки библиотеки: он сообщает категорию, характеристику, нуль и единицу, а для колец с делением --- \code{divmod}, \code{norm}, \code{gcd}, \code{unit\_part} и \code{exact\_div}. Для классов библиотеки, которые <<описывают себя сами>> (псевдоним \code{algebra\_category}, статические \code{zero()} и \code{one()}), свойства берутся из самого класса, и каждая необязательная функция включается ограничением \code{requires} только при наличии соответствующего метода. Сторонние типы получают явные специализации: \code{Integer} --- евклидово кольцо с остатком $0 \le r < |b|$ (как в~[29]), встроенные знаковые целые --- тоже модель $\mathbb{Z}$ (без контроля переполнения, для совместимости с примерами~[29]). Поверх свойств определены единые функции \code{zero<T>()}, \code{one<T>()}, \code{is\_zero}, \code{divmod}, \code{exact\_div}, \code{normal\_part} и \code{from\_int<T>(n)} --- канонический гомоморфизм $\mathbb{Z} \to T$, который при отсутствии конструктора из целого вычисляет $n \cdot 1$ удвоением и сложением за $O(\log n)$ операций.
-
-\subsection{Иерархия концептов}
-
-Иерархия объединяет обе ветви предыдущих работ (рисунок~\ref{fig:concepts}). Групповая ветвь перенесена из~[28], кольцевая построена на категориях; каждый концепт сочетает синтаксическую часть с декларацией категории:
-\begin{lstlisting}
-template<typename T>
-concept EuclideanDomain = IntegralDomain<T> && HasCategory<T, euclidean_domain_tag> &&
-    requires(const T a, const T b) {
-        { algebra_traits<T>::divmod(a, b) } -> std::same_as<DivisionResult<T>>;
-    };
-
 template<typename T>
 concept Field = EuclideanDomain<T> && HasCategory<T, field_tag> &&
     requires(T a, const T b) { { a / b } -> std::same_as<T>; { a /= b } -> std::same_as<T&>; };
 \end{lstlisting}
-Аксиомы, непроверяемые при компиляции, проверяют во время выполнения валидаторы: \code{GroupAxiomValidator} перебирает все тройки элементов конечной группы, \code{RingAxiomValidator} проверяет аксиомы кольца на выборке элементов, причём набор проверяемых аксиом (коммутативность, отсутствие делителей нуля, деление с остатком) определяется категорией типа; при нарушении возвращается контрпример.
+Аксиомы, непроверяемые при компиляции, проверяют валидаторы: \code{GroupAxiomValidator} перебирает тройки элементов конечной группы, \code{RingAxiomValidator} проверяет аксиомы на выборке, причём набор аксиом определяется категорией типа; при нарушении возвращается контрпример.
 
 \begin{figure}[H]
 \centering
-\begin{tikzpicture}[node distance=0.4cm,
-  c/.style={draw, rectangle, rounded corners=2pt, minimum width=3.2cm, minimum height=0.55cm, font=\small},
+\begin{tikzpicture}[node distance=0.3cm,
+  c/.style={draw, rectangle, rounded corners=2pt, minimum width=3cm, minimum height=0.5cm, font=\small},
   arr/.style={-{Stealth[length=2mm]}}]
   \node[c] (mag) {Magma};
   \node[c, below=of mag] (mon) {Monoid};
   \node[c, below=of mon] (grp) {Group};
   \node[c, below=of grp] (ab) {AbelianGroup};
-  \node[c, right=2.2cm of mag] (add) {AdditiveGroup};
+  \node[c, right=2cm of mag] (add) {AdditiveGroup};
   \node[c, below=of add] (ring) {Ring};
   \node[c, below=of ring] (cr) {CommutativeRing};
   \node[c, below=of cr] (id) {IntegralDomain};
   \node[c, below=of id] (gcd) {GCDDomain};
   \node[c, below=of gcd] (ed) {EuclideanDomain};
   \node[c, below=of ed] (fld) {Field};
-  \node[c, right=1.1cm of cr] (pt) {PolynomialType};
-  \node[c, below=1.9cm of pt] (pof) {PolynomialOverField};
+  \node[c, right=1cm of cr] (pt) {PolynomialType};
+  \node[c, below=1.6cm of pt] (pof) {PolynomialOverField};
   \foreach \a/\b in {mag/mon, mon/grp, grp/ab, add/ring, ring/cr, cr/id, id/gcd, gcd/ed, ed/fld, pt/pof}
     \draw[arr] (\a) -- (\b);
   \draw[arr, dashed] (ring.west) -- node[above, font=\scriptsize, sloped] {AdditiveGroupOf} (ab.east);
@@ -60,9 +39,7 @@ concept Field = EuclideanDomain<T> && HasCategory<T, field_tag> &&
 \label{fig:concepts}
 \end{figure}
 
-\subsection{Вывод категории составных типов}
-
-Категория кольца многочленов вычисляется по категории коэффициентов метафункцией, которая является прямым переносом теорем раздела~1.1 в систему типов:
+Категория кольца многочленов вычисляется по категории коэффициентов --- прямой перенос теорем раздела~1.1 в систему типов:
 \begin{lstlisting}
 template<CommutativeRing R>
 using upoly_category_t =
@@ -70,7 +47,7 @@ using upoly_category_t =
     std::conditional_t<GCDDomain<R>, gcd_domain_tag,
     std::conditional_t<IntegralDomain<R>, integral_domain_tag, commutative_ring_tag>>>;
 \end{lstlisting}
-Аналогично \code{Zmod<N>} получает категорию поля только при простом $N$ (проверка \code{consteval}-функцией), \code{Fraction<D>} всегда является полем, а многочлены от нескольких переменных наследуют от коэффициентов лишь свойство области целостности (при $n \ge 2$ они не евклидовы). Результаты вывода зафиксированы утверждениями \code{static\_assert} в тестах (таблица~\ref{tab:categories}) и проверяются при каждой компиляции.
+Аналогично \code{Zmod<N>} становится полем только при простом $N$ (\code{consteval}-проверка), \code{Fraction<D>} всегда поле, а многочлены от нескольких переменных наследуют лишь свойство области целостности. Результаты вывода зафиксированы утверждениями \code{static\_assert} (таблица~\ref{tab:categories}).
 
 \begin{table}[H]
 \centering
@@ -79,44 +56,33 @@ using upoly_category_t =
 \footnotesize
 \begin{tabular}{|l|l|l|}
 \hline
-\textbf{Тип} & \textbf{Объект} & \textbf{Выведенная категория} \\
+\textbf{Тип} & \textbf{Объект} & \textbf{Категория} \\
 \hline
-\code{Zmod<12>} & $\mathbb{Z}_{12}$ & коммутативное кольцо \\
-\code{GFp<65537>} & $GF(65537)$ & поле \\
+\code{Zmod<12>}, \code{GFp<65537>} & $\mathbb{Z}_{12}$, $GF(65537)$ & коммутативное кольцо, поле \\
 \code{UPoly<Rational>} & $\mathbb{Q}[x]$ & евклидово кольцо \\
 \code{UPoly<Integer>} & $\mathbb{Z}[x]$ & кольцо с НОД, не евклидово \\
 \code{UPoly<Zmod<6>>} & $\mathbb{Z}_6[x]$ & коммутативное кольцо \\
 \code{Fraction<UPoly<Rational>>} & $\mathbb{Q}(x)$ & поле \\
-\code{UPoly<Fraction<UPoly<Rational>>>} & $\mathbb{Q}(x)[y]$ & евклидово кольцо \\
 \code{Polynomial<Rational>} & $\mathbb{Q}[x_1,\dots,x_n]$ & область целостности \\
 \code{Polynomial<Zmod<4>>} & $\mathbb{Z}_4[x_1,\dots,x_n]$ & коммутативное кольцо \\
-\code{Polynomial<Polynomial<GFp<5>>>} & $GF(5)[x][y]$ & область целостности \\
 \hline
 \end{tabular}
 \end{table}
 
-\subsection{Концепты мономов, порядков и многочленов}
-
-Концепт \code{MonomialType} описывает вектор показателей: единичный моном, переменную $x_i$, показатели, полную степень, произведение, частное, делимость, НОК и НОД. Концепт \code{MonomialOrder<O, M>} требует статической функции сравнения на диапазоне переменных (из таких функций собираются блочные порядки) и сравнения целых мономов. Концепт \code{PolynomialType} фиксирует операции, из которых строятся алгоритмы деления и редукции:
+Концепт \code{MonomialType} описывает вектор показателей (единица, переменные, показатели, степень, произведение, частное, делимость, НОК, НОД), \code{MonomialOrder<O, M>} --- сравнение на диапазоне переменных (из таких сравнений собираются блочные порядки). Концепт \code{PolynomialType} фиксирует операции, из которых строятся все алгоритмы деления и редукции:
 \begin{lstlisting}
 template<typename P>
-concept PolynomialType =
-    CommutativeRing<P> &&
-    requires { typename P::coefficient_type; typename P::monomial_type;
-               typename P::order_type; typename P::Term; } &&
-    CoefficientRing<typename P::coefficient_type> &&
-    MonomialOrder<typename P::order_type, typename P::monomial_type> &&
+concept PolynomialType = CommutativeRing<P> && /* coefficient_type, monomial_type, order_type, Term */
     requires(const P p, P q, const typename P::coefficient_type c,
              const typename P::monomial_type m, std::vector<typename P::Term> terms) {
         { p.leading_term() } -> std::convertible_to<const typename P::Term&>;
         { p.mul_term(c, m) } -> std::same_as<P>;          // p * c x^m
         { q.add_scaled(p, c, m) } -> std::same_as<P&>;    // q += c x^m p
         { q.pop_leading_term() } -> std::same_as<typename P::Term>;
+        q.push_leading_term(std::move(terms.front()));
         { P::from_sorted_terms(std::move(terms)) } -> std::same_as<P>;
-        // also: is_zero, size, terms, leading_monomial, leading_coefficient
     };
-
 template<typename P>
 concept PolynomialOverField = PolynomialType<P> && CoefficientField<typename P::coefficient_type>;
 \end{lstlisting}
-Многочлены над $\mathbb{Z}$ удовлетворяют \code{PolynomialType}, но не \code{PolynomialOverField}, поэтому вызов \code{s\_polynomial} для них отвергается компилятором с сообщением о невыполненном ограничении.
+Многочлены над $\mathbb{Z}$ удовлетворяют \code{PolynomialType}, но не \code{PolynomialOverField}, и вызов \code{s\_polynomial} для них отвергается компилятором.
