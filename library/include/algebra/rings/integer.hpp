@@ -314,35 +314,26 @@ private:
 };
 
 // Raw arithmetic for dense kernels: products of small integers summed in a
-// 128-bit machine integer, valid while all coefficients are small and
-// max|a| max|b| min(|a|, |b|) < 2^127.
+// signed 64-bit (|sum| < 2^63) or 128-bit (|sum| < 2^127) machine integer.
 template<>
 struct RawArithmetic<Integer> {
-    using raw_type = __int128;
     using lift_type = std::int64_t;   // operands stay one machine word
-    // sufficient condition without 128-bit division (not available with the
-    // MSVC runtime): bit_width(max|a|) + bit_width(max|b|) + bit_width(count) <= 126
-    // implies max|a| max|b| count < 2^126
-    static bool fits(std::span<const Integer> a, std::span<const Integer> b) {
-        auto max_magnitude = [](std::span<const Integer> v, std::uint64_t& out) {
-            out = 0;
-            for (const auto& x : v) {
-                if (!x.is_small()) return false;
-                const std::int64_t s = x.small_value();
-                const std::uint64_t m = s < 0 ? std::uint64_t(0) - static_cast<std::uint64_t>(s) : static_cast<std::uint64_t>(s);
-                out = std::max(out, m);
-            }
-            return true;
-        };
-        std::uint64_t ma, mb;
-        if (!max_magnitude(a, ma) || !max_magnitude(b, mb)) return false;
-        const std::uint64_t count = std::min(a.size(), b.size());
-        return std::bit_width(ma) + std::bit_width(mb) + std::bit_width(count) <= 126;
-    }
+    using narrow_type = std::int64_t;
+    using wide_type = __int128;
+    static constexpr unsigned narrow_bits = 63;
+    static constexpr unsigned wide_bits = 127;
+
+    static bool liftable(const Integer& x) { return x.is_small(); }
     static lift_type lift(const Integer& x) { return x.small_value(); }
+    static std::uint64_t magnitude(lift_type a) {
+        return a < 0 ? std::uint64_t(0) - static_cast<std::uint64_t>(a) : static_cast<std::uint64_t>(a);
+    }
+    // the kernel guarantees |a b| < 2^63 for the narrow product
+    static narrow_type mul_narrow(lift_type a, lift_type b) { return a * b; }
     // 64 x 64 -> 128 bit product: one machine multiplication
-    static raw_type mul(lift_type a, lift_type b) { return static_cast<raw_type>(a) * b; }
-    static Integer lower(raw_type s) { return Integer::from_i128(s); }
+    static wide_type mul_wide(lift_type a, lift_type b) { return static_cast<wide_type>(a) * b; }
+    static Integer lower(narrow_type s) { return Integer(s); }
+    static Integer lower(wide_type s) { return Integer::from_i128(s); }
 };
 
 // ---- the plain Boost types (baseline for benchmarks) ---------------------------------

@@ -418,16 +418,15 @@ public:
         constexpr std::size_t block = std::size_t(1) << 16;
         const std::size_t window = std::min(block, cells);
 
-        // Raw path (RawArithmetic): when the ring guarantees that exact sums of
-        // products fit into a machine type (GF(p): uint64, small integers:
-        // __int128), the window holds plain machine numbers - no carry tracking,
-        // no normalization, no objects; a zero raw sum means an untouched or a
-        // cancelled cell, which is skipped either way.
+        // Raw path (RawArithmetic): when the exact sums of products provably fit
+        // into a machine type (|sum| <= max|a| max|b| min(|f|, |g|)), the window
+        // holds plain machine numbers - no carry tracking, no normalization, no
+        // objects; a zero raw sum means an untouched or a cancelled cell, which
+        // is skipped either way.
         if constexpr (HasRawArithmetic<R>) {
             using Raw = RawArithmetic<R>;
-            if (Raw::fits(A.coefficient, B.coefficient)) {
-                using raw_t = typename Raw::raw_type;
-                using lift_t = typename Raw::lift_type;
+            using lift_t = typename Raw::lift_type;
+            auto raw_kernel = [&]<typename raw_t>(std::type_identity<raw_t>, auto mul) {
                 std::vector<lift_t> ra, rb;
                 ra.reserve(na);
                 rb.reserve(nb);
@@ -447,7 +446,7 @@ public:
                         std::size_t j = jpos[i];
                         while (j < nb && base + bi[j] < lo) ++j;
                         raw_t* cell = raw.data() + (base - lo);
-                        for (; j < nb && base + bi[j] < hi; ++j) cell[bi[j]] += Raw::mul(c, rb[j]);
+                        for (; j < nb && base + bi[j] < hi; ++j) cell[bi[j]] += mul(c, rb[j]);
                         jpos[i] = j;
                     }
                     for (std::size_t k = 0; k < hi - lo; ++k) {
@@ -465,6 +464,19 @@ public:
                 }
                 std::ranges::sort(out, [](const Term& a, const Term& b) { return O{}(a.monomial, b.monomial) < 0; });
                 return from_sorted_terms(std::move(out));
+            };
+            if (std::ranges::all_of(A.coefficient, Raw::liftable) && std::ranges::all_of(B.coefficient, Raw::liftable)) {
+                auto max_magnitude = [](const std::vector<R>& v) {
+                    std::uint64_t m = 0;
+                    for (const auto& c : v) m = std::max(m, Raw::magnitude(Raw::lift(c)));
+                    return m;
+                };
+                const detail::bound_t sum_bound =
+                    detail::sat_mul(detail::sat_mul(max_magnitude(A.coefficient), max_magnitude(B.coefficient)), std::min(na, nb));
+                if (detail::bound_fits(sum_bound, Raw::narrow_bits))
+                    return raw_kernel(std::type_identity<typename Raw::narrow_type>{}, Raw::mul_narrow);
+                if (detail::bound_fits(sum_bound, Raw::wide_bits))
+                    return raw_kernel(std::type_identity<typename Raw::wide_type>{}, Raw::mul_wide);
             }
         }
 
@@ -504,6 +516,305 @@ public:
             }
         }
         std::ranges::sort(out, [](const Term& a, const Term& b) { return O{}(a.monomial, b.monomial) < 0; });
+        return from_sorted_terms(std::move(out));
+    }
+
+    // (6) "Chunked dense array" (the idea of the array multiplication of FLINT
+    //     for lex / deglex / degrevlex, reimplemented): the terms of f and g
+    //     are split into chunks by a key - the total degree for GrLex and
+    //     GRevLex, the exponent of x_1 for Lex. Since the terms are sorted, the
+    //     key does not decrease along them, so the chunks are contiguous ranges
+    //     found in one linear pass. For every key D of the product the pairs of
+    //     chunks (A_i, B_{D-i}) are multiplied into one dense array over the
+    //     remaining variables (for graded orders one variable is implied by the
+    //     degree). The cells of the array are then visited by an odometer
+    //     exactly in the monomial order, so the result is produced already
+    //     sorted, the exponents come from the odometer (no division), and for
+    //     graded orders only the cells of degree D are visited. Each cell is
+    //     read and zeroed at once, so the array is cleared once per product.
+    //     With RawArithmetic every key D gets its own bound of the sums of
+    //     products, and the narrowest machine type that holds them is used.
+    //     Returns nullopt if the work (array size plus visited cells) would
+    //     exceed max_cost.
+    static constexpr bool chunked_order = std::same_as<O, Lex> || std::same_as<O, GrLex> || std::same_as<O, GRevLex>;
+    static constexpr std::size_t chunk_max_cells = std::size_t(1) << 22;
+
+    static std::optional<Polynomial> multiply_array_chunked(const Polynomial& f, const Polynomial& g, std::size_t max_cost)
+        requires chunked_order
+    {
+        if (f.is_zero() || g.is_zero()) return Polynomial();
+        constexpr bool graded = !std::same_as<O, Lex>;
+        constexpr bool descending = std::same_as<O, GRevLex>;  // ascending monomials = descending index
+
+        // c_i = deg_{x_i} f + deg_{x_i} g bounds the exponents of the product
+        std::vector<std::uint64_t> c;
+        auto add_degrees = [&](const Polynomial& p) {
+            std::vector<std::uint64_t> d;
+            for (const auto& t : p.terms_) {
+                if (d.size() < t.monomial.size()) d.resize(t.monomial.size(), 0);
+                for (std::size_t i = 0; i < t.monomial.size(); ++i) d[i] = std::max<std::uint64_t>(d[i], t.monomial[i]);
+            }
+            if (c.size() < d.size()) c.resize(d.size(), 0);
+            for (std::size_t i = 0; i < d.size(); ++i) c[i] += d[i];
+        };
+        add_degrees(f);
+        add_degrees(g);
+        while (!c.empty() && c.back() == 0) c.pop_back();
+        const std::size_t nv = c.size();
+        if (nv == 0) return std::nullopt;  // constants
+
+        // the variables of the array, the most significant one first, and the
+        // key / implied variable
+        std::vector<std::size_t> inner;
+        std::size_t lead = 0;
+        if constexpr (std::same_as<O, Lex>) {
+            for (std::size_t i = 1; i < nv; ++i) inner.push_back(i);
+        } else if constexpr (std::same_as<O, GrLex>) {
+            lead = nv - 1;
+            for (std::size_t i = 0; i + 1 < nv; ++i) inner.push_back(i);
+        } else {
+            for (std::size_t i = nv; i-- > 1;) inner.push_back(i);
+        }
+        const std::size_t m = inner.size();
+        std::vector<std::size_t> stride(nv, 0);
+        std::size_t box = 1;
+        for (std::size_t k = m; k-- > 0;) {
+            stride[inner[k]] = box;
+            if (box > chunk_max_cells / (c[inner[k]] + 1)) return std::nullopt;
+            box *= c[inner[k]] + 1;
+        }
+
+        struct Chunk {
+            std::uint64_t key;
+            std::size_t begin, end;  // range of term positions
+        };
+        struct Operand {
+            std::vector<std::uint32_t> index;  // array index of every term
+            std::vector<Chunk> chunks;         // keys strictly increasing
+        };
+        auto operand = [&](const Polynomial& p) {
+            Operand op;
+            op.index.resize(p.terms_.size());
+            for (std::size_t t = 0; t < p.terms_.size(); ++t) {
+                const M& mono = p.terms_[t].monomial;
+                std::size_t k = 0;
+                for (std::size_t v : inner) k += stride[v] * mono[v];
+                op.index[t] = static_cast<std::uint32_t>(k);
+                const std::uint64_t key = graded ? mono.degree() : mono[0];
+                if (op.chunks.empty() || op.chunks.back().key != key) op.chunks.push_back({key, t, t + 1});
+                else op.chunks.back().end = t + 1;
+            }
+            return op;
+        };
+        const Operand A = operand(f), B = operand(g);
+
+        // pairs of chunks grouped by the key of the product (counting sort)
+        const std::uint64_t key_lo = A.chunks.front().key + B.chunks.front().key;
+        const std::uint64_t key_hi = A.chunks.back().key + B.chunks.back().key;
+        if (key_hi - key_lo >= max_cost) return std::nullopt;
+        const std::size_t keys = key_hi - key_lo + 1;
+        std::vector<std::size_t> first(keys + 1, 0);
+        for (const auto& a : A.chunks)
+            for (const auto& b : B.chunks) ++first[a.key + b.key - key_lo + 1];
+        for (std::size_t k = 0; k < keys; ++k) first[k + 1] += first[k];
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs(first[keys]);
+        {
+            std::vector<std::size_t> fill(first.begin(), first.end() - 1);
+            for (std::uint32_t i = 0; i < A.chunks.size(); ++i)
+                for (std::uint32_t j = 0; j < B.chunks.size(); ++j) pairs[fill[A.chunks[i].key + B.chunks[j].key - key_lo]++] = {i, j};
+        }
+
+        // number of cells visited for the key D: for graded orders the inner
+        // exponent vectors e with e_v <= c_v and D - c_lead <= sum e <= D
+        // (ways[s] counts the vectors with sum s), for Lex the whole array
+        std::vector<std::size_t> ways_prefix;
+        if constexpr (graded) {
+            std::vector<std::size_t> ways{1};
+            for (std::size_t v : inner) {
+                std::vector<std::size_t> next(ways.size() + c[v], 0), prefix(ways.size() + 1, 0);
+                for (std::size_t s = 0; s < ways.size(); ++s) prefix[s + 1] = prefix[s] + ways[s];
+                for (std::size_t s = 0; s < next.size(); ++s)
+                    next[s] = prefix[std::min(s + 1, ways.size())] - prefix[s > c[v] ? s - c[v] : 0];
+                ways = std::move(next);
+            }
+            ways_prefix.assign(ways.size() + 1, 0);
+            for (std::size_t s = 0; s < ways.size(); ++s) ways_prefix[s + 1] = ways_prefix[s] + ways[s];
+        }
+        auto cells_of = [&](std::uint64_t D) -> std::size_t {
+            if constexpr (graded) {
+                const std::size_t smax = ways_prefix.size() - 2;
+                const std::uint64_t lo = D > c[lead] ? D - c[lead] : 0, hi = std::min<std::uint64_t>(D, smax);
+                return lo > hi ? 0 : ways_prefix[hi + 1] - ways_prefix[lo];
+            } else {
+                return box;
+            }
+        };
+        std::size_t cost = box, visited = 0;
+        for (std::size_t k = 0; k < keys; ++k)
+            if (first[k + 1] > first[k]) visited += cells_of(key_lo + k);
+        cost += visited;
+        if (cost > max_cost) return std::nullopt;
+
+        // the odometer: visits the cells of key D in the monomial order and
+        // passes (index, exponents) to the emitter
+        std::vector<Term> out;
+        out.reserve(std::min(visited, f.size() * g.size()));
+        std::vector<exponent_t> e(nv, 0);
+        std::vector<std::uint64_t> rest_max(m + 1, 0);  // sum of c_v over the levels below k
+        for (std::size_t k = m; k-- > 0;) rest_max[k] = rest_max[k + 1] + c[inner[k]];
+        auto emit_key = [&](std::uint64_t D, auto&& take) {
+            const std::uint64_t s_lo = graded ? (D > c[lead] ? D - c[lead] : 0) : 0;
+            const std::uint64_t s_hi = graded ? D : ~std::uint64_t(0);
+            if (!graded) e[0] = static_cast<exponent_t>(D);
+            auto cell = [&](std::size_t index, std::uint64_t s) {
+                if (std::optional<R> v = take(index)) {
+                    if constexpr (graded) e[lead] = static_cast<exponent_t>(D - s);
+                    out.push_back({M::from_exponents(e), std::move(*v)});
+                }
+            };
+            if (m == 0) {
+                cell(0, 0);
+                return;
+            }
+            auto level = [&](auto& self, std::size_t k, std::uint64_t s, std::size_t index) -> void {
+                const std::size_t v = inner[k];
+                const std::uint64_t need = s + rest_max[k + 1];  // the lower levels add at most rest_max
+                const std::uint64_t lo = s_lo > need ? s_lo - need : 0;
+                const std::uint64_t hi = std::min<std::uint64_t>(c[v], s_hi - s);
+                if (lo > hi) return;
+                auto visit = [&](std::uint64_t x) {
+                    e[v] = static_cast<exponent_t>(x);
+                    if (k + 1 == m) cell(index + x * stride[v], s + x);
+                    else self(self, k + 1, s + x, index + x * stride[v]);
+                };
+                if constexpr (descending) {
+                    for (std::uint64_t x = hi + 1; x-- > lo;) visit(x);
+                } else {
+                    for (std::uint64_t x = lo; x <= hi; ++x) visit(x);
+                }
+                e[v] = 0;
+            };
+            level(level, 0, 0, 0);
+        };
+
+        // generic kernel: an Accumulator per cell and a touched flag
+        std::vector<Accumulator<R>> acc;
+        std::vector<unsigned char> touched;
+        auto generic_key = [&](std::uint64_t D, std::size_t p_begin, std::size_t p_end) {
+            if (acc.empty()) {
+                acc.resize(box);
+                touched.assign(box, 0);
+            }
+            for (std::size_t p = p_begin; p < p_end; ++p) {
+                const Chunk& ca = A.chunks[pairs[p].first];
+                const Chunk& cb = B.chunks[pairs[p].second];
+                for (std::size_t a = ca.begin; a < ca.end; ++a) {
+                    const std::size_t base = A.index[a];
+                    const R& x = f.terms_[a].coefficient;
+                    for (std::size_t b = cb.begin; b < cb.end; ++b) {
+                        const std::size_t k = base + B.index[b];
+                        acc[k].add_mul(x, g.terms_[b].coefficient);
+                        touched[k] = 1;
+                    }
+                }
+            }
+            emit_key(D, [&](std::size_t k) -> std::optional<R> {
+                if (!touched[k]) return std::nullopt;
+                touched[k] = 0;
+                R v = acc[k].value();
+                acc[k].reset();
+                if (algebra::is_zero(v)) return std::nullopt;
+                return v;
+            });
+        };
+
+        bool raw = false;
+        if constexpr (HasRawArithmetic<R>) {
+            using Raw = RawArithmetic<R>;
+            using lift_t = typename Raw::lift_type;
+            raw = std::ranges::all_of(f.terms_, [](const Term& t) { return Raw::liftable(t.coefficient); }) &&
+                  std::ranges::all_of(g.terms_, [](const Term& t) { return Raw::liftable(t.coefficient); });
+            if (raw) {
+                struct Lifted {
+                    std::vector<lift_t> value;
+                    std::vector<detail::bound_t> sum;  // per chunk: sum of |c|
+                    std::vector<std::uint64_t> max;    // per chunk: max |c|
+                };
+                auto lift = [](const Polynomial& p, const Operand& op) {
+                    Lifted l;
+                    l.value.reserve(p.terms_.size());
+                    for (const auto& t : p.terms_) l.value.push_back(Raw::lift(t.coefficient));
+                    for (const auto& ch : op.chunks) {
+                        detail::bound_t s = 0;
+                        std::uint64_t mx = 0;
+                        for (std::size_t t = ch.begin; t < ch.end; ++t) {
+                            const std::uint64_t a = Raw::magnitude(l.value[t]);
+                            s = detail::sat_add(s, a);
+                            mx = std::max(mx, a);
+                        }
+                        l.sum.push_back(s);
+                        l.max.push_back(mx);
+                    }
+                    return l;
+                };
+                const Lifted LA = lift(f, A), LB = lift(g, B);
+                using narrow_t = typename Raw::narrow_type;
+                using wide_t = typename Raw::wide_type;
+                static thread_local std::vector<narrow_t> narrow_cells;
+                static thread_local std::vector<wide_t> wide_cells;
+                bool narrow_ready = false, wide_ready = false;
+
+                auto raw_key = [&]<typename Cell>(std::vector<Cell>& cells, auto mul, std::uint64_t D,
+                                                  std::size_t p_begin, std::size_t p_end) {
+                    Cell* arr = cells.data();
+                    for (std::size_t p = p_begin; p < p_end; ++p) {
+                        const Chunk& ca = A.chunks[pairs[p].first];
+                        const Chunk& cb = B.chunks[pairs[p].second];
+                        const std::uint32_t* bi = B.index.data() + cb.begin;
+                        const lift_t* bv = LB.value.data() + cb.begin;
+                        const std::size_t len = cb.end - cb.begin;
+                        for (std::size_t a = ca.begin; a < ca.end; ++a) {
+                            Cell* row = arr + A.index[a];
+                            const lift_t x = LA.value[a];
+                            for (std::size_t j = 0; j < len; ++j) row[bi[j]] += mul(x, bv[j]);
+                        }
+                    }
+                    emit_key(D, [&](std::size_t k) -> std::optional<R> {
+                        if (arr[k] == Cell(0)) return std::nullopt;
+                        R v = Raw::lower(arr[k]);
+                        arr[k] = Cell(0);
+                        if (algebra::is_zero(v)) return std::nullopt;
+                        return v;
+                    });
+                };
+
+                for (std::size_t k = 0; k < keys; ++k) {
+                    const std::size_t p_begin = first[k], p_end = first[k + 1];
+                    if (p_begin == p_end) continue;
+                    // a cell receives at most one product per term of A_i (and of
+                    // B_j), so its sum is bounded by min(S(A_i) M(B_j), S(B_j) M(A_i))
+                    detail::bound_t bound = 0;
+                    for (std::size_t p = p_begin; p < p_end; ++p) {
+                        const auto [i, j] = pairs[p];
+                        bound = detail::sat_add(bound, std::min(detail::sat_mul(LA.sum[i], LB.max[j]),
+                                                                detail::sat_mul(LB.sum[j], LA.max[i])));
+                    }
+                    const std::uint64_t D = key_lo + k;
+                    if (detail::bound_fits(bound, Raw::narrow_bits)) {
+                        if (!narrow_ready) narrow_cells.assign(box, narrow_t(0)), narrow_ready = true;
+                        raw_key(narrow_cells, Raw::mul_narrow, D, p_begin, p_end);
+                    } else if (detail::bound_fits(bound, Raw::wide_bits)) {
+                        if (!wide_ready) wide_cells.assign(box, wide_t(0)), wide_ready = true;
+                        raw_key(wide_cells, Raw::mul_wide, D, p_begin, p_end);
+                    } else {
+                        generic_key(D, p_begin, p_end);
+                    }
+                }
+            }
+        }
+        if (!raw)
+            for (std::size_t k = 0; k < keys; ++k)
+                if (first[k + 1] > first[k]) generic_key(key_lo + k, first[k], first[k + 1]);
         return from_sorted_terms(std::move(out));
     }
 
@@ -563,17 +874,27 @@ public:
         return from_sorted_terms(std::move(out));
     }
 
-    // Default multiplication: the dense array when the array is not much
-    // larger than the number of products (dense data), the chained heap
-    // otherwise. The constant is chosen experimentally.
-    static constexpr std::size_t array_density_factor = 5;     // cells <= factor * n * m (crossover measured near 5.5)
+    // Default multiplication: the chained heap for short operands (as in FLINT:
+    // the shorter one has fewer than 20 terms or the longer one fewer than 50,
+    // then preparing an array costs more than it saves), otherwise the dense
+    // array when its work is not much larger than the number of products
+    // (dense data) and the chained heap again for sparse data. The density
+    // constant is chosen experimentally.
+    static constexpr std::size_t heap_min_shorter = 20;
+    static constexpr std::size_t heap_min_longer = 50;
+    static constexpr std::size_t chunked_density_factor = 10;  // work <= factor * n * m (crossover measured near 13)
+    static constexpr std::size_t array_density_factor = 5;     // box cells <= factor * n * m (crossover near 5.5)
     static constexpr std::size_t array_max_cells = std::size_t(1) << 30;  // only one window is allocated
 
     static Polynomial multiply(const Polynomial& f, const Polynomial& g) {
-        const std::size_t products = f.size() * g.size();
-        if (products >= 64) {
-            const std::size_t limit = std::min(array_max_cells, array_density_factor * products);
-            if (auto r = multiply_array(f, g, limit)) return std::move(*r);
+        const std::size_t na = f.size(), nb = g.size();
+        if (std::min(na, nb) >= heap_min_shorter && std::max(na, nb) >= heap_min_longer) {
+            if constexpr (chunked_order) {
+                if (auto r = multiply_array_chunked(f, g, chunked_density_factor * na * nb)) return std::move(*r);
+            } else {
+                const std::size_t limit = std::min(array_max_cells, array_density_factor * na * nb);
+                if (auto r = multiply_array(f, g, limit)) return std::move(*r);
+            }
         }
         return multiply_chained(f, g);
     }

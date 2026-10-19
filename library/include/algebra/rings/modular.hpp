@@ -144,18 +144,27 @@ inline constexpr bool is_zmod<Zmod<N>> = true;
 } // namespace detail
 
 // Raw arithmetic for dense kernels: exact sums of products of representatives
-// 0..N-1 in uint64, valid while (N-1)^2 * min(|a|, |b|) < 2^64.
+// 0..N-1 (N < 2^32, products below 2^64) in uint64 or in unsigned 128 bits.
 template<std::uint64_t N>
 struct RawArithmetic<Zmod<N>> {
-    using raw_type = std::uint64_t;
     using lift_type = std::uint32_t;
-    static bool fits(std::span<const Zmod<N>> a, std::span<const Zmod<N>> b) {
-        using u128 = unsigned __int128;
-        return u128(N - 1) * (N - 1) * std::min(a.size(), b.size()) < (u128(1) << 64);
-    }
+    using narrow_type = std::uint64_t;
+    using wide_type = unsigned __int128;
+    static constexpr unsigned narrow_bits = 64;
+    static constexpr unsigned wide_bits = 128;
+
+    static bool liftable(const Zmod<N>&) { return true; }
     static lift_type lift(const Zmod<N>& x) { return static_cast<lift_type>(x.value()); }
-    static raw_type mul(lift_type a, lift_type b) { return static_cast<raw_type>(a) * b; }
-    static Zmod<N> lower(raw_type s) { return Zmod<N>::from_raw(s % N); }
+    static std::uint64_t magnitude(lift_type a) { return a; }
+    static narrow_type mul_narrow(lift_type a, lift_type b) { return static_cast<narrow_type>(a) * b; }
+    static wide_type mul_wide(lift_type a, lift_type b) { return static_cast<narrow_type>(a) * b; }
+    static Zmod<N> lower(narrow_type s) { return Zmod<N>::from_raw(s % N); }
+    // s = hi 2^64 + lo; (hi mod N)(2^64 mod N) < N^2 < 2^64, no 128-bit division
+    static Zmod<N> lower(wide_type s) {
+        constexpr std::uint64_t two64 = (~std::uint64_t(0) % N + 1) % N;
+        const auto hi = static_cast<std::uint64_t>(s >> 64), lo = static_cast<std::uint64_t>(s);
+        return Zmod<N>::from_raw(((hi % N) * two64 % N + lo % N) % N);
+    }
 };
 
 // Delayed reduction: products of residues are below N^2 < 2^64, so the exact

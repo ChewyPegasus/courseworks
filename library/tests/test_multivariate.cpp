@@ -61,6 +61,13 @@ TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Ra
         REQUIRE(flat.has_value());
         CHECK(h == *flat);
         CHECK(h == f * g);
+        if constexpr (P::chunked_order) {
+            auto chunked = P::multiply_array_chunked(f, g, std::size_t(1) << 20);
+            if (!(f.is_constant() && g.is_constant())) {
+                REQUIRE(chunked.has_value());
+                CHECK(h == *chunked);
+            }
+        }
         if (!f.is_zero() && !g.is_zero() && !(f.is_constant() && g.is_constant()))
             CHECK_FALSE(P::multiply_array(f, g, 1).has_value());  // the array would be too large
     }
@@ -244,4 +251,63 @@ TEST_CASE("polynomials over polynomials: R[x][y]") {
     CHECK(f.to_string() == "(x1 + 1)*x1 + x1");
 }
 
+}
+
+// The chunked array emits the terms directly in the monomial order: compare it
+// with the sort method on dense and sparse data in every supported order and
+// representation, with 1..5 variables and variables missing from one operand.
+TEST_CASE_TEMPLATE("chunked array multiplication agrees with sorting", P, Polynomial<GFp<1000003>, GRevLex>,
+                   Polynomial<GFp<1000003>, GrLex>, Polynomial<GFp<1000003>, Lex>,
+                   Polynomial<Integer, GRevLex, StaticMonomial<5>>, Polynomial<Integer, Lex, StaticMonomial<5>>,
+                   Polynomial<Rational, GrLex, StaticMonomial<5>>,
+                   Polynomial<GFp<101>, GRevLex, PackedMonomial<5, GRevLex, 12>>,
+                   Polynomial<Integer, GrLex, PackedMonomial<5, GrLex, 12>>,
+                   Polynomial<Integer, Lex, PackedMonomial<5, Lex, 12>>) {
+    std::mt19937_64 rng(31);
+    for (std::size_t nv = 1; nv <= 5; ++nv) {
+        // dense: (1 + x_1 + ... + x_nv)^k times a random polynomial
+        P s = P::one();
+        for (std::size_t i = 0; i < nv; ++i) s += P::variable(i);
+        P d = pow(s, 4);
+        for (int it = 0; it < 6; ++it) {
+            P r = random_polynomial<P>(rng, nv, 5 + 9 * it, 5);
+            P q = random_polynomial<P>(rng, nv > 1 ? nv - 1 : 1, 3 + 7 * it, 4);  // fewer variables
+            for (const auto& [x, y] : {std::pair{d, r}, std::pair{r, d}, std::pair{r, q}, std::pair{q, d}, std::pair{d, d}}) {
+                auto c = P::multiply_array_chunked(x, y, std::size_t(1) << 24);
+                if (x.is_zero() || y.is_zero() || !(x.is_constant() && y.is_constant())) {
+                    REQUIRE(c.has_value());
+                    CHECK(*c == P::multiply_sort(x, y));
+                }
+            }
+        }
+        if (nv >= 2) CHECK_FALSE(P::multiply_array_chunked(d, d, 1).has_value());  // too much work
+    }
+}
+
+TEST_CASE("chunked array: narrow, wide and generic cells, chosen per degree") {
+    using P = Polynomial<Integer, GRevLex, PackedMonomial<3, GRevLex, 12>>;
+    using M = P::monomial_type;
+    std::mt19937_64 rng(17);
+    P s = P::one() + P::variable(0) + P::variable(1) + P::variable(2);
+    for (long long bound : {10LL, 3000000000LL, 4000000000000000000LL}) {   // narrow, wide, wide at the int64 limit
+        P f = pow(s, 5) + random_polynomial<P>(rng, 3, 50, 5, RandomCoefficient<Integer>{bound});
+        P g = pow(s, 4) + random_polynomial<P>(rng, 3, 50, 5, RandomCoefficient<Integer>{bound});
+        CHECK(*P::multiply_array_chunked(f, g, 1u << 24) == P::multiply_sort(f, g));
+        CHECK(f * g == P::multiply_sort(f, g));
+        // only the degree-7 part gets large coefficients: the keys mix the kinds of cells
+        P h = f + P(Integer(bound) * Integer(bound), M::variable(1, 7)) + P(Integer("123456789012345678901234567890"), M::variable(2, 9));
+        CHECK(*P::multiply_array_chunked(h, g, 1u << 24) == P::multiply_sort(h, g));
+        P u = f + P(Integer(-bound), M::variable(1, 7));
+        CHECK(*P::multiply_array_chunked(u, -g, 1u << 24) == P::multiply_sort(u, -g));
+    }
+    // cancellation to zero inside a cell: (x - y)(x + y) = x^2 - y^2
+    P x = P::variable(0), y = P::variable(1);
+    CHECK(*P::multiply_array_chunked(x - y, x + y, 1u << 10) == x * x - y * y);
+    // GF(p) close to 2^32: the sums need 128 bits
+    using F = Polynomial<Zmod<4294967291ULL>, GrLex, PackedMonomial<3, GrLex, 12>>;
+    F a = random_polynomial<F>(rng, 3, 80, 6), b = random_polynomial<F>(rng, 3, 80, 6);
+    CHECK(*F::multiply_array_chunked(a, b, 1u << 24) == F::multiply_sort(a, b));
+    using L = Polynomial<Zmod<4294967291ULL>, Lex, PackedMonomial<3, Lex, 12>>;
+    L la = random_polynomial<L>(rng, 3, 80, 6), lb = random_polynomial<L>(rng, 3, 80, 6);
+    CHECK(*L::multiply_array_chunked(la, lb, 1u << 24) == L::multiply_sort(la, lb));
 }

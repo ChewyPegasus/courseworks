@@ -381,19 +381,53 @@ void sparse_best() {
     }
 }
 
+// Box array (one mixed-radix array, final sort) against the chunked array
+// (chunks by degree, odometer output, per-degree cell width) on Fateman's
+// test in the three orders, over GF(p) and Z.
+void chunked_array(unsigned max_n) {
+    using PF = Polynomial<Fp, GRevLex, Packed>;
+    using PZ = Polynomial<Integer, GRevLex, Packed>;
+    using PFG = Polynomial<Fp, GrLex, PackedMonomial<4, GrLex, 12>>;
+    using PFL = Polynomial<Fp, Lex, PackedMonomial<4, Lex, 12>>;
+    constexpr std::size_t big = std::size_t(1) << 30;
+    for (unsigned n = 8; n <= max_n; n += 4) {
+        PF f = fateman<PF>(n), g = f + PF::one();
+        PZ fz = fateman<PZ>(n), gz = fz + PZ::one();
+        PFG fg = fateman<PFG>(n), gg = fg + PFG::one();
+        PFL fl = fateman<PFL>(n), gl = fl + PFL::one();
+        measure_group("chunked", f.size(), {
+            {"box", "GF(p)", n, [&] { return PF::multiply_array(f, g, big)->size(); }},
+            {"chunked", "GF(p)", n, [&] { return PF::multiply_array_chunked(f, g, big)->size(); }},
+            {"box", "Z", n, [&] { return PZ::multiply_array(fz, gz, big)->size(); }},
+            {"chunked", "Z", n, [&] { return PZ::multiply_array_chunked(fz, gz, big)->size(); }},
+            {"chunked-grlex", "GF(p)", n, [&] { return PFG::multiply_array_chunked(fg, gg, big)->size(); }},
+            {"chunked-lex", "GF(p)", n, [&] { return PFL::multiply_array_chunked(fl, gl, big)->size(); }},
+        });
+    }
+}
+
 // Array against chained heap as a function of cells / (n m): random
 // polynomials in 4 variables with exponents of total degree <= 12 (array of
 // 25^4 cells) and a growing number of terms.
 void density() {
     using P = Polynomial<Fp, GRevLex, Packed>;
     std::mt19937_64 rng(9);
-    for (std::size_t t : {20u, 40u, 80u, 160u, 320u, 640u, 1280u}) {
+    for (std::size_t t : {20u, 30u, 40u, 60u, 80u, 160u, 320u, 640u, 1280u}) {
         P f = random_polynomial<P>(rng, 4, t, 12), g = random_polynomial<P>(rng, 4, t, 12);
         std::size_t cells = 1;
         for (std::size_t i = 0; i < 4; ++i) cells *= std::size_t(f.degree(i)) + g.degree(i) + 1;
         const long long ratio_x100 = static_cast<long long>(100.0 * double(cells) / double(f.size() * g.size()));
+        // work of the chunked array (array size + visited cells): the least
+        // max_cost it accepts, found by bisection
+        std::size_t lo = 0, hi = std::size_t(1) << 30;
+        while (hi - lo > 1) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            (P::multiply_array_chunked(f, g, mid) ? hi : lo) = mid;
+        }
+        std::println("density,cost,GF(p),{},{},{:.4f}", ratio_x100, f.size(), double(hi) / double(f.size() * g.size()));
         measure_group("density", f.size(), {
             {"array", "GF(p)", ratio_x100, [&] { return P::multiply_array(f, g, std::size_t(1) << 30)->size(); }},
+            {"chunked", "GF(p)", ratio_x100, [&] { return P::multiply_array_chunked(f, g, std::size_t(1) << 30)->size(); }},
             {"chained", "GF(p)", ratio_x100, [&] { return P::multiply_chained(f, g).size(); }},
         });
     }
@@ -476,6 +510,7 @@ int main(int argc, char** argv) {
     if (wanted(args, "beforeafter")) before_after(20);
     if (wanted(args, "sparsebest")) sparse_best();
     if (wanted(args, "density")) density();
+    if (wanted(args, "chunked")) chunked_array(20);
     if (wanted(args, "division")) division();
     if (sink == 42) std::println("");  // never true in practice; prevents dead-code elimination
 }
