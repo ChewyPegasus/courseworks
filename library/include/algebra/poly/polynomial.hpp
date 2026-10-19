@@ -21,6 +21,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <queue>
 #include <ranges>
 #include <span>
@@ -145,7 +146,7 @@ public:
 
     Polynomial& operator+=(const Polynomial& g) { return add_scaled(g, algebra::one<R>(), M::one()); }
     Polynomial& operator-=(const Polynomial& g) { return add_scaled(g, -algebra::one<R>(), M::one()); }
-    Polynomial& operator*=(const Polynomial& g) { return *this = multiply_chained(*this, g); }
+    Polynomial& operator*=(const Polynomial& g) { return *this = multiply(*this, g); }
     Polynomial& operator*=(const R& c) {
         if (algebra::is_zero(c)) { terms_.clear(); return *this; }
         for (auto& t : terms_) t.coefficient *= c;
@@ -155,7 +156,7 @@ public:
 
     friend Polynomial operator+(Polynomial a, const Polynomial& b) { return a += b; }
     friend Polynomial operator-(Polynomial a, const Polynomial& b) { return a -= b; }
-    friend Polynomial operator*(const Polynomial& a, const Polynomial& b) { return multiply_chained(a, b); }
+    friend Polynomial operator*(const Polynomial& a, const Polynomial& b) { return multiply(a, b); }
     friend Polynomial operator*(Polynomial a, const R& c) { return a *= c; }
     friend Polynomial operator*(const R& c, Polynomial a) { return a *= c; }
 
@@ -357,6 +358,223 @@ public:
         }
         std::ranges::reverse(out);
         return from_sorted_terms(std::move(out));
+    }
+
+    // (5) "Dense array" (as the array multiplication of FLINT): with the bounds
+    //     b_i = deg_{x_i} f + deg_{x_i} g + 1 every monomial of the product has a
+    //     unique index sum e_i * s_i in a dense array (mixed radix s_i), and
+    //     index(x^a x^b) = index(x^a) + index(x^b). The product is n*m
+    //     multiply-adds into the array, without any monomial comparison.
+    //     Blocked: the terms of f and g are sorted by index and the array is
+    //     processed in windows of `block` cells that fit into the cache; for
+    //     every term of f a monotone pointer marks the first term of g whose
+    //     product falls into the current window. Only one window of
+    //     Accumulators exists at a time. The non-zero cells are decoded and the
+    //     result is sorted in the monomial order. Returns nullopt if the array
+    //     would have more than max_cells cells.
+    static std::optional<Polynomial> multiply_array(const Polynomial& f, const Polynomial& g,
+                                                    std::size_t max_cells) {
+        if (f.is_zero() || g.is_zero()) return Polynomial();
+        const std::size_t nv = std::max(f.nvars(), g.nvars());
+        std::vector<std::size_t> stride(nv + 1, 1);
+        std::vector<std::size_t> bound(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            bound[i] = std::size_t(f.degree(i)) + g.degree(i) + 1;
+            if (stride[i] > max_cells / bound[i]) return std::nullopt;
+            stride[i + 1] = stride[i] * bound[i];
+        }
+        const std::size_t cells = stride[nv];
+        if (cells > max_cells) return std::nullopt;
+
+        // structure of arrays: indices and coefficients in contiguous storage,
+        // both sorted by index
+        struct Operand {
+            std::vector<std::size_t> index;
+            std::vector<R> coefficient;
+        };
+        auto operand = [&](const Polynomial& p) {
+            std::vector<std::pair<std::size_t, std::size_t>> order;  // (index, term position)
+            order.reserve(p.size());
+            for (std::size_t t = 0; t < p.terms_.size(); ++t) {
+                std::size_t k = 0;
+                for (std::size_t i = 0; i < nv; ++i) k += std::size_t(p.terms_[t].monomial[i]) * stride[i];
+                order.emplace_back(k, t);
+            }
+            std::ranges::sort(order);
+            Operand op;
+            op.index.reserve(order.size());
+            op.coefficient.reserve(order.size());
+            for (auto [k, t] : order) {
+                op.index.push_back(k);
+                op.coefficient.push_back(p.terms_[t].coefficient);
+            }
+            return op;
+        };
+        const Operand A = operand(f), B = operand(g);
+        const std::size_t na = A.index.size(), nb = B.index.size();
+        const std::size_t* bi = B.index.data();
+        const R* bc = B.coefficient.data();
+
+        constexpr std::size_t block = std::size_t(1) << 16;
+        const std::size_t window = std::min(block, cells);
+
+        // Raw path (RawArithmetic): when the ring guarantees that exact sums of
+        // products fit into a machine type (GF(p): uint64, small integers:
+        // __int128), the window holds plain machine numbers - no carry tracking,
+        // no normalization, no objects; a zero raw sum means an untouched or a
+        // cancelled cell, which is skipped either way.
+        if constexpr (HasRawArithmetic<R>) {
+            using Raw = RawArithmetic<R>;
+            if (Raw::fits(A.coefficient, B.coefficient)) {
+                using raw_t = typename Raw::raw_type;
+                std::vector<raw_t> ra, rb;
+                ra.reserve(na);
+                rb.reserve(nb);
+                for (const auto& c : A.coefficient) ra.push_back(Raw::lift(c));
+                for (const auto& c : B.coefficient) rb.push_back(Raw::lift(c));
+                std::vector<raw_t> raw(window, raw_t(0));
+                std::vector<std::size_t> jpos(na, 0);
+                std::vector<Term> out;
+                std::vector<exponent_t> e(nv);
+                std::size_t i_start = 0;
+                for (std::size_t lo = 0; lo < cells; lo += window) {
+                    const std::size_t hi = std::min(lo + window, cells);
+                    while (i_start < na && A.index[i_start] + bi[nb - 1] < lo) ++i_start;
+                    for (std::size_t i = i_start; i < na && A.index[i] + bi[0] < hi; ++i) {
+                        const std::size_t base = A.index[i];
+                        const raw_t c = ra[i];
+                        std::size_t j = jpos[i];
+                        while (j < nb && base + bi[j] < lo) ++j;
+                        raw_t* cell = raw.data() + (base - lo);
+                        for (; j < nb && base + bi[j] < hi; ++j) cell[bi[j]] += c * rb[j];
+                        jpos[i] = j;
+                    }
+                    for (std::size_t k = 0; k < hi - lo; ++k) {
+                        if (raw[k] == raw_t(0)) continue;
+                        R v = Raw::lower(raw[k]);
+                        raw[k] = raw_t(0);
+                        if (algebra::is_zero(v)) continue;
+                        std::size_t rest = lo + k;
+                        for (std::size_t i = 0; i < nv; ++i) {
+                            e[i] = static_cast<exponent_t>(rest % bound[i]);
+                            rest /= bound[i];
+                        }
+                        out.push_back({M::from_exponents(e), std::move(v)});
+                    }
+                }
+                std::ranges::sort(out, [](const Term& a, const Term& b) { return O{}(a.monomial, b.monomial) < 0; });
+                return from_sorted_terms(std::move(out));
+            }
+        }
+
+        std::vector<Accumulator<R>> buf(window);
+        std::vector<unsigned char> touched(window, 0);
+        std::vector<std::size_t> jpos(na, 0);
+        std::vector<Term> out;
+        std::vector<exponent_t> e(nv);
+        std::size_t i_start = 0;
+        for (std::size_t lo = 0; lo < cells; lo += window) {
+            const std::size_t hi = std::min(lo + window, cells);
+            while (i_start < na && A.index[i_start] + bi[nb - 1] < lo) ++i_start;
+            for (std::size_t i = i_start; i < na && A.index[i] + bi[0] < hi; ++i) {
+                const std::size_t base = A.index[i];
+                const R& c = A.coefficient[i];
+                std::size_t j = jpos[i];
+                while (j < nb && base + bi[j] < lo) ++j;
+                for (; j < nb && base + bi[j] < hi; ++j) {
+                    const std::size_t k = base + bi[j] - lo;
+                    buf[k].add_mul(c, bc[j]);
+                    touched[k] = 1;
+                }
+                jpos[i] = j;
+            }
+            for (std::size_t k = 0; k < hi - lo; ++k) {
+                if (!touched[k]) continue;
+                touched[k] = 0;
+                R c = buf[k].value();
+                buf[k].reset();
+                if (algebra::is_zero(c)) continue;
+                std::size_t rest = lo + k;
+                for (std::size_t i = 0; i < nv; ++i) {
+                    e[i] = static_cast<exponent_t>(rest % bound[i]);
+                    rest /= bound[i];
+                }
+                out.push_back({M::from_exponents(e), std::move(c)});
+            }
+        }
+        std::ranges::sort(out, [](const Term& a, const Term& b) { return O{}(a.monomial, b.monomial) < 0; });
+        return from_sorted_terms(std::move(out));
+    }
+
+    // (5a) "Dense array", flat version: the whole array at once (kept for
+    //      comparison with the blocked version below). With the bounds
+    //     b_i = deg_{x_i} f + deg_{x_i} g + 1 every monomial of the product has a
+    //     unique index sum e_i * s_i in a dense array (mixed radix s_i), and
+    //     index(x^a x^b) = index(x^a) + index(x^b). The product is n*m
+    //     multiply-adds into the array, without any monomial comparison; then
+    //     the non-zero cells are decoded and sorted. Each cell is an Accumulator
+    //     (delayed reduction). Returns nullopt if the array would have more than
+    //     max_cells cells.
+    static std::optional<Polynomial> multiply_array_flat(const Polynomial& f, const Polynomial& g,
+                                                    std::size_t max_cells) {
+        if (f.is_zero() || g.is_zero()) return Polynomial();
+        const std::size_t nv = std::max(f.nvars(), g.nvars());
+        std::vector<std::size_t> stride(nv + 1, 1);
+        std::vector<std::size_t> bound(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            bound[i] = std::size_t(f.degree(i)) + g.degree(i) + 1;
+            if (stride[i] > max_cells / bound[i]) return std::nullopt;
+            stride[i + 1] = stride[i] * bound[i];
+        }
+        const std::size_t cells = stride[nv];
+        if (cells > max_cells) return std::nullopt;
+        auto index = [&](const M& m) {
+            std::size_t k = 0;
+            for (std::size_t i = 0; i < nv; ++i) k += std::size_t(m[i]) * stride[i];
+            return k;
+        };
+        std::vector<std::size_t> ia, ib;
+        ia.reserve(f.size());
+        ib.reserve(g.size());
+        for (const auto& t : f.terms_) ia.push_back(index(t.monomial));
+        for (const auto& t : g.terms_) ib.push_back(index(t.monomial));
+
+        std::vector<Accumulator<R>> acc(cells);
+        for (std::size_t i = 0; i < f.terms_.size(); ++i) {
+            const R& c = f.terms_[i].coefficient;
+            const std::size_t base = ia[i];
+            for (std::size_t j = 0; j < g.terms_.size(); ++j) acc[base + ib[j]].add_mul(c, g.terms_[j].coefficient);
+        }
+
+        std::vector<Term> out;
+        std::vector<exponent_t> e(nv);
+        for (std::size_t k = 0; k < cells; ++k) {
+            R c = acc[k].value();
+            if (algebra::is_zero(c)) continue;
+            std::size_t rest = k;
+            for (std::size_t i = 0; i < nv; ++i) {
+                e[i] = static_cast<exponent_t>(rest % bound[i]);
+                rest /= bound[i];
+            }
+            out.push_back({M::from_exponents(e), std::move(c)});
+        }
+        std::ranges::sort(out, [](const Term& a, const Term& b) { return O{}(a.monomial, b.monomial) < 0; });
+        return from_sorted_terms(std::move(out));
+    }
+
+    // Default multiplication: the dense array when the array is not much
+    // larger than the number of products (dense data), the chained heap
+    // otherwise. The constant is chosen experimentally.
+    static constexpr std::size_t array_density_factor = 4;     // cells <= factor * n * m
+    static constexpr std::size_t array_max_cells = std::size_t(1) << 30;  // only one window is allocated
+
+    static Polynomial multiply(const Polynomial& f, const Polynomial& g) {
+        const std::size_t products = f.size() * g.size();
+        if (products >= 64) {
+            const std::size_t limit = std::min(array_max_cells, array_density_factor * products);
+            if (auto r = multiply_array(f, g, limit)) return std::move(*r);
+        }
+        return multiply_chained(f, g);
     }
 
     // (4) "Chained heap" (Monagan, Pearce, 2007): as (3), but a product whose

@@ -28,6 +28,7 @@
 #include <memory>
 #include <numeric>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -166,6 +167,19 @@ public:
 
     friend Integer abs(const Integer& a) { return a.sign() < 0 ? -a : a; }
 
+    // conversion from a 128-bit machine integer (small if it fits into int64)
+    static Integer from_i128(__int128 v) {
+        if (v >= std::numeric_limits<std::int64_t>::min() && v <= std::numeric_limits<std::int64_t>::max())
+            return Integer(static_cast<std::int64_t>(v));
+        const bool negative = v < 0;
+        unsigned __int128 m = negative ? static_cast<unsigned __int128>(0) - static_cast<unsigned __int128>(v)
+                                       : static_cast<unsigned __int128>(v);
+        Big b = Big(static_cast<std::uint64_t>(m >> 64));
+        b <<= 64;
+        b += Big(static_cast<std::uint64_t>(m));
+        return Integer(negative ? Big(-b) : b);
+    }
+
     // non-negative gcd (a static member, so that the generic algebra::gcd and the
     // traits do not resolve to each other)
     static Integer gcd_of(const Integer& a, const Integer& b) {
@@ -294,15 +308,38 @@ private:
 
     void spill() {
         if (acc_ == 0) return;
-        const bool negative = acc_ < 0;
-        unsigned __int128 m = negative ? static_cast<unsigned __int128>(0) - static_cast<unsigned __int128>(acc_)
-                                       : static_cast<unsigned __int128>(acc_);
-        BigInt v = BigInt(static_cast<std::uint64_t>(m >> 64));
-        v <<= 64;
-        v += BigInt(static_cast<std::uint64_t>(m));
-        big_ += Integer(negative ? BigInt(-v) : v);
+        big_ += Integer::from_i128(acc_);
         acc_ = 0;
     }
+};
+
+// Raw arithmetic for dense kernels: products of small integers summed in a
+// 128-bit machine integer, valid while all coefficients are small and
+// max|a| max|b| min(|a|, |b|) < 2^127.
+template<>
+struct RawArithmetic<Integer> {
+    using raw_type = __int128;
+    // sufficient condition without 128-bit division (not available with the
+    // MSVC runtime): bit_width(max|a|) + bit_width(max|b|) + bit_width(count) <= 126
+    // implies max|a| max|b| count < 2^126
+    static bool fits(std::span<const Integer> a, std::span<const Integer> b) {
+        auto max_magnitude = [](std::span<const Integer> v, std::uint64_t& out) {
+            out = 0;
+            for (const auto& x : v) {
+                if (!x.is_small()) return false;
+                const std::int64_t s = x.small_value();
+                const std::uint64_t m = s < 0 ? std::uint64_t(0) - static_cast<std::uint64_t>(s) : static_cast<std::uint64_t>(s);
+                out = std::max(out, m);
+            }
+            return true;
+        };
+        std::uint64_t ma, mb;
+        if (!max_magnitude(a, ma) || !max_magnitude(b, mb)) return false;
+        const std::uint64_t count = std::min(a.size(), b.size());
+        return std::bit_width(ma) + std::bit_width(mb) + std::bit_width(count) <= 126;
+    }
+    static raw_type lift(const Integer& x) { return x.small_value(); }
+    static Integer lower(raw_type s) { return Integer::from_i128(s); }
 };
 
 // ---- the plain Boost types (baseline for benchmarks) ---------------------------------

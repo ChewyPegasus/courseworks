@@ -47,13 +47,6 @@ std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, s
 inline constexpr std::size_t default_karatsuba_threshold = 16;  // chosen experimentally (coursework, ch. 4)
 inline constexpr std::size_t default_ntt_threshold = 64;        // shorter operand length from which NTT is used
 
-namespace detail {
-template<typename T>
-inline constexpr bool is_zmod = false;
-template<std::uint64_t N>
-inline constexpr bool is_zmod<Zmod<N>> = true;
-} // namespace detail
-
 // Multiplication of coefficient vectors with the algorithm chosen by the
 // coefficient ring and the length: NTT over Z_n for long operands, otherwise
 // Karatsuba (which itself falls back to the schoolbook method).

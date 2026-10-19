@@ -12,6 +12,18 @@
 
 namespace algebra {
 
+// RawArithmetic<R>: an optional customization for dense kernels (array
+// multiplication). A ring declares a machine type raw_type in which exact sums
+// of products of its elements can be accumulated without any normalization
+// and without overflow checks, provided that fits(a, b) holds for the operand
+// coefficients a, b (it bounds max|a_i| max|b_j| min(|a|, |b|)). lift maps an
+// element to raw_type, lower maps an exact sum back into R.
+template<typename R>
+struct RawArithmetic;  // not defined: no raw arithmetic
+
+template<typename R>
+concept HasRawArithmetic = requires { typename RawArithmetic<R>::raw_type; };
+
 template<typename R>
 class Accumulator {
 public:

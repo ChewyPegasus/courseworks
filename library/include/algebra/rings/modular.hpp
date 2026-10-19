@@ -7,8 +7,10 @@
 // Field<Zmod<7>> is true. GFp<P> is an alias that additionally refuses
 // composite P (as GFp<P> in the previous project).
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -133,6 +135,26 @@ private:
 template<std::uint64_t P>
     requires (is_prime_constant(P))
 using GFp = Zmod<P>;
+
+namespace detail {
+template<typename T>
+inline constexpr bool is_zmod = false;
+template<std::uint64_t N>
+inline constexpr bool is_zmod<Zmod<N>> = true;
+} // namespace detail
+
+// Raw arithmetic for dense kernels: exact sums of products of representatives
+// 0..N-1 in uint64, valid while (N-1)^2 * min(|a|, |b|) < 2^64.
+template<std::uint64_t N>
+struct RawArithmetic<Zmod<N>> {
+    using raw_type = std::uint64_t;
+    static bool fits(std::span<const Zmod<N>> a, std::span<const Zmod<N>> b) {
+        using u128 = unsigned __int128;
+        return u128(N - 1) * (N - 1) * std::min(a.size(), b.size()) < (u128(1) << 64);
+    }
+    static raw_type lift(const Zmod<N>& x) { return x.value(); }
+    static Zmod<N> lower(raw_type s) { return Zmod<N>::from_raw(s % N); }
+};
 
 // Delayed reduction: products of residues are below N^2 < 2^64, so the exact
 // sum is kept as lo + 2^64 * carries and reduced modulo N only once.

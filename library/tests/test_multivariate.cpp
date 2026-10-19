@@ -54,6 +54,15 @@ TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Ra
         CHECK(h == P::multiply_heap(g, f));
         CHECK(h == P::multiply_chained(f, g));
         CHECK(h == P::multiply_chained(g, f));
+        auto arr = P::multiply_array(f, g, std::size_t(1) << 20);
+        REQUIRE(arr.has_value());
+        CHECK(h == *arr);
+        auto flat = P::multiply_array_flat(f, g, std::size_t(1) << 20);
+        REQUIRE(flat.has_value());
+        CHECK(h == *flat);
+        CHECK(h == f * g);
+        if (!f.is_zero() && !g.is_zero() && !(f.is_constant() && g.is_constant()))
+            CHECK_FALSE(P::multiply_array(f, g, 1).has_value());  // the array would be too large
     }
     // dense case, where chains actually form: (1 + x + y + z)^k
     P s = P::one() + P::variable(0) + P::variable(1) + P::variable(2);
@@ -64,6 +73,29 @@ TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Ra
         CHECK(P::multiply_chained(d, d) == P::multiply_merge(d, d));
         d = next;
     }
+}
+
+TEST_CASE("array multiplication: raw machine path and its fallback") {
+    using P = Polynomial<Integer, GRevLex, PackedMonomial<3, GRevLex, 12>>;
+    std::mt19937_64 rng(16);
+    auto with_coefficients = [&](long long bound, Integer big) {
+        P f = random_polynomial<P>(rng, 3, 60, 6, RandomCoefficient<Integer>{bound});
+        P g = random_polynomial<P>(rng, 3, 60, 6, RandomCoefficient<Integer>{bound});
+        if (!big.is_zero()) f += P(big, P::monomial_type::variable(0, 3));
+        return std::pair{f, g};
+    };
+    // small coefficients: raw __int128 path; near int64 limits: still raw;
+    // big coefficients: fallback to the Accumulator path
+    for (auto [bound, big] : {std::pair{100LL, Integer(0)}, std::pair{4000000000000000000LL, Integer(0)},
+                              std::pair{1000LL, Integer("123456789012345678901234567890")}}) {
+        auto [f, g] = with_coefficients(bound, big);
+        CHECK(*P::multiply_array(f, g, 1u << 20) == P::multiply_sort(f, g));
+        CHECK(f * g == P::multiply_sort(f, g));
+    }
+    // GF(p) close to 2^32: (N-1)^2 * count overflows 2^64, accumulator path
+    using F = Polynomial<Zmod<4294967291ULL>, GRevLex, PackedMonomial<3, GRevLex, 12>>;
+    F a = random_polynomial<F>(rng, 3, 80, 6), b = random_polynomial<F>(rng, 3, 80, 6);
+    CHECK(*F::multiply_array(a, b, 1u << 20) == F::multiply_sort(a, b));
 }
 
 TEST_CASE("Frobenius: (x + y)^p = x^p + y^p in characteristic p") {
