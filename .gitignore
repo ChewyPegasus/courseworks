@@ -1,0 +1,27 @@
+# Editor
+.vscode/
+.idea/
+
+# C++ build output (CMake/Ninja) and clangd cache
+build/
+.cache/
+
+# Archive duplicating the sources
+*.zip
+
+# LaTeX auxiliary files
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.nav
+*.snm
+*.vrb
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)

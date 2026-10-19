@@ -1,0 +1,70 @@
+\documentclass[a4paper,14pt]{extreport}
+
+\usepackage[T1,T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[figure,table]{totalcount}
+\usepackage{lastpage}
+\usepackage{hyperref}
+\usepackage{graphics}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{wrapfig}
+\graphicspath{ {images/} }
+\usepackage{subcaption}
+\usepackage{tikz}
+
+\hypersetup{unicode=true}
+
+\usepackage{graphicx}
+
+\usepackage{styles/bsumain}
+\usepackage{blindtext}
+
+\usepackage{listings}
+\usepackage[usenames,dvipsnames]{xcolor}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+	backgroundcolor=\color{backcolour},   
+	commentstyle=\color{codegreen},
+	keywordstyle=\color{magenta},
+	numberstyle=\tiny\color{codegray},
+	stringstyle=\color{codepurple},
+	basicstyle=\ttfamily\footnotesize,
+	breakatwhitespace=false,         
+	breaklines=true,                 
+	captionpos=b,                    
+	keepspaces=true,                 
+	numbers=left,                    
+	numbersep=5pt,                  
+	showspaces=false,                
+	showstringspaces=false,
+	showtabs=false,                  
+	tabsize=2
+}
+
+\lstset{style=mystyle}
+
+\newcommand*{\jobtitle}[1]{\gdef\@jobtitle{#1}}
+\newcommand{\quotes}[1]{``#1''}
+
+\jobtitle{Обобщенная реализация алгоритмов для различных евклидовых колец}
+
+\begin{document}
+
+\input{titlepage.tex}
+\setcounter{page}{2}
+\input{intro/introduction.tex}
+\input{theory/theory.tex}
+\input{algo/euclid_algorithms.tex}
+\input{comparison/comparison.tex}
+\input{impl/implementation.tex}
+\input{conclusions.tex}
+\input{literature.tex}
+\input{supplement.tex}
+
+\end{document}

@@ -1,0 +1,445 @@
+\chapter*{ПРИЛОЖЕНИЕ}    
+\addcontentsline{toc}{chapter}{ПРИЛОЖЕНИЕ}
+
+\textbf{\large Приложение А. Полная реализация концептов алгебраических структур}
+\addcontentsline{toc}{section}{Приложение А.  Полная реализация концептов алгебраических структур}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#pragma once
+#include <concepts>
+#include <type_traits>
+
+namespace algebra {
+
+// Концепт: тип имеет бинарную операцию
+template<typename T>
+concept HasBinaryOp = requires(T a, T b) {
+    { a * b } -> std::convertible_to<T>;
+};
+
+// Концепт:  Магма (множество с замкнутой бинарной операцией)
+template<typename T>
+concept Magma = HasBinaryOp<T> && std::regular<T>;
+
+// Концепт: имеет нейтральный элемент
+template<typename T>
+concept HasIdentity = requires {
+    { T::identity() } -> std::convertible_to<T>;
+};
+
+// Концепт: имеет обратный элемент
+template<typename T>
+concept HasInverse = requires(T a) {
+    { a.inverse() } -> std::convertible_to<T>;
+};
+
+// Концепт:  Моноид (полугруппа с нейтральным элементом)
+template<typename T>
+concept Monoid = Magma<T> && HasIdentity<T>;
+
+// Концепт:  Группа
+template<typename T>
+concept Group = Monoid<T> && HasInverse<T>;
+
+// Концепт: Абелева группа (коммутативная)
+template<typename T>
+concept AbelianGroup = Group<T>;
+
+} // namespace algebra
+\end{verbatim}
+
+\vspace{1cm}
+
+\textbf{\large Приложение Б. Реализация циклической группы $\mathbb{Z}_n$}
+\addcontentsline{toc}{section}{Приложение Б. Реализация циклической группы}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#pragma once
+#include "algebraic_concepts.hpp"
+#include <cstddef>
+#include <iostream>
+#include <array>
+
+namespace algebra {
+
+template<std::size_t N>
+    requires (N > 0)
+class CyclicGroup {
+public: 
+    static constexpr std:: size_t order = N;
+    
+    constexpr CyclicGroup() : value_(0) {}
+    constexpr explicit CyclicGroup(std::size_t val) : value_(val % N) {}
+    
+    constexpr CyclicGroup operator*(const CyclicGroup& other) const {
+        return CyclicGroup((value_ + other.value_) % N);
+    }
+    
+    static constexpr CyclicGroup identity() {
+        return CyclicGroup(0);
+    }
+    
+    constexpr CyclicGroup inverse() const {
+        return CyclicGroup((N - value_) % N);
+    }
+    
+    constexpr auto operator<=>(const CyclicGroup&) const = default;
+    constexpr bool operator==(const CyclicGroup&) const = default;
+    
+    constexpr std::size_t value() const { return value_; }
+    
+    friend std::ostream& operator<<(std::ostream& os, 
+                                     const CyclicGroup& g) {
+        return os << g.value_ << " (mod " << N << ")";
+    }
+
+private:
+    std::size_t value_;
+};
+
+static_assert(Group<CyclicGroup<5>>, 
+              "CyclicGroup must satisfy Group concept");
+
+template<std::size_t N>
+constexpr auto generate_cyclic_group() {
+    std::array<CyclicGroup<N>, N> elements;
+    for (std::size_t i = 0; i < N; ++i) {
+        elements[i] = CyclicGroup<N>(i);
+    }
+    return elements;
+}
+
+} // namespace algebra
+\end{verbatim}
+
+\vspace{1cm}
+
+\textbf{\large Приложение В.  Реализация группы перестановок $S_n$}
+\addcontentsline{toc}{section}{Приложение В. Реализация группы перестановок}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#pragma once
+#include "algebraic_concepts.hpp"
+#include <array>
+#include <algorithm>
+#include <numeric>
+#include <vector>
+
+namespace algebra {
+
+template<std::size_t N>
+    requires (N > 0)
+class Permutation {
+public:
+    static constexpr std::size_t degree = N;
+    
+    constexpr Permutation() {
+        std::iota(perm_.begin(), perm_.end(), 0);
+    }
+    
+    constexpr explicit Permutation(std::array<std::size_t, N> arr) 
+        : perm_(arr) {}
+    
+    constexpr Permutation operator*(const Permutation& other) const {
+        std::array<std:: size_t, N> result;
+        for (std::size_t i = 0; i < N; ++i) {
+            result[i] = perm_[other.perm_[i]];
+        }
+        return Permutation(result);
+    }
+    
+    static constexpr Permutation identity() {
+        return Permutation();
+    }
+    
+    constexpr Permutation inverse() const {
+        std::array<std::size_t, N> result;
+        for (std::size_t i = 0; i < N; ++i) {
+            result[perm_[i]] = i;
+        }
+        return Permutation(result);
+    }
+    
+    constexpr bool operator==(const Permutation& other) const {
+        return perm_ == other.perm_;
+    }
+    
+    constexpr int sign() const {
+        int inversions = 0;
+        for (std::size_t i = 0; i < N; ++i) {
+            for (std::size_t j = i + 1; j < N; ++j) {
+                if (perm_[i] > perm_[j]) ++inversions;
+            }
+        }
+        return (inversions % 2 == 0) ? 1 : -1;
+    }
+
+private:
+    std::array<std::size_t, N> perm_;
+};
+
+static_assert(Group<Permutation<3>>, 
+              "Permutation must satisfy Group concept");
+
+template<std::size_t N>
+auto generate_symmetric_group() {
+    std::vector<Permutation<N>> elements;
+    std::array<std::size_t, N> arr;
+    std::iota(arr.begin(), arr.end(), 0);
+    
+    do {
+        elements.push_back(Permutation<N>(arr));
+    } while (std::next_permutation(arr.begin(), arr.end()));
+    
+    return elements;
+}
+
+} // namespace algebra
+\end{verbatim}
+
+\vspace{1cm}
+
+\textbf{\large Приложение Г. Реализация валидатора аксиом группы}
+\addcontentsline{toc}{section}{Приложение Г. Реализация валидатора аксиом}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#pragma once
+#include "algebraic_concepts.hpp"
+#include <vector>
+#include <string>
+#include <optional>
+#include <algorithm>
+
+namespace algebra {
+
+struct ValidationResult {
+    bool passed;
+    std::string axiom_name;
+    std::optional<std::string> counterexample;
+    
+    explicit operator bool() const { return passed; }
+};
+
+template<Group G>
+class GroupAxiomValidator {
+public:
+    using Elements = std::vector<G>;
+    
+    explicit GroupAxiomValidator(const Elements& elements) 
+        : elements_(elements) {}
+    
+    ValidationResult check_closure() const {
+        for (const auto& a : elements_) {
+            for (const auto& b : elements_) {
+                G result = a * b;
+                if (! contains(result)) {
+                    return {false, "Closure", std::nullopt};
+                }
+            }
+        }
+        return {true, "Closure", std::nullopt};
+    }
+    
+    ValidationResult check_associativity() const {
+        for (const auto& a : elements_) {
+            for (const auto& b : elements_) {
+                for (const auto& c :  elements_) {
+                    if ((a * b) * c != a * (b * c)) {
+                        return {false, "Associativity", std::nullopt};
+                    }
+                }
+            }
+        }
+        return {true, "Associativity", std::nullopt};
+    }
+    
+    ValidationResult check_identity() const {
+        G e = G::identity();
+        for (const auto& a : elements_) {
+            if (a * e != a || e * a != a) {
+                return {false, "Identity", std::nullopt};
+            }
+        }
+        return {true, "Identity", std::nullopt};
+    }
+    
+    ValidationResult check_inverse() const {
+        G e = G::identity();
+        for (const auto& a : elements_) {
+            G inv = a.inverse();
+            if (a * inv != e || inv * a != e) {
+                return {false, "Inverse", std::nullopt};
+            }
+        }
+        return {true, "Inverse", std:: nullopt};
+    }
+    
+    std::vector<ValidationResult> validate_all() const {
+        return {
+            check_closure(),
+            check_associativity(),
+            check_identity(),
+            check_inverse()
+        };
+    }
+
+private:
+    Elements elements_;
+    
+    bool contains(const G& elem) const {
+        return std::find(elements_.begin(), elements_.end(), elem) 
+               != elements_.end();
+    }
+};
+
+} // namespace algebra
+\end{verbatim}
+
+\vspace{1cm}
+
+\textbf{\large Приложение Д.  Алгоритмы анализа групповой структуры}
+\addcontentsline{toc}{section}{Приложение Д. Алгоритмы анализа групповой структуры}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#pragma once
+#include "algebraic_concepts.hpp"
+#include <vector>
+#include <set>
+
+namespace algebra {
+
+// Вычисление порядка элемента
+template<Group G>
+constexpr std:: size_t element_order(const G& elem, 
+                                     std::size_t max_order = 10000) {
+    G current = elem;
+    G identity = G::identity();
+    
+    for (std::size_t order = 1; order <= max_order; ++order) {
+        if (current == identity) {
+            return order;
+        }
+        current = current * elem;
+    }
+    return 0;
+}
+
+// Генерация циклической подгруппы
+template<Group G>
+std::vector<G> generate_cyclic_subgroup(const G& generator) {
+    std::vector<G> subgroup;
+    G current = G::identity();
+    
+    do {
+        subgroup.push_back(current);
+        current = current * generator;
+    } while (current != G::identity());
+    
+    return subgroup;
+}
+
+// Вычисление центра группы
+template<Group G>
+std::vector<G> center(const std::vector<G>& group) {
+    std::vector<G> center_elements;
+    
+    for (const auto& z : group) {
+        bool in_center = true;
+        for (const auto& g : group) {
+            if (z * g != g * z) {
+                in_center = false;
+                break;
+            }
+        }
+        if (in_center) {
+            center_elements.push_back(z);
+        }
+    }
+    return center_elements;
+}
+
+// Коммутатор двух элементов
+template<Group G>
+constexpr G commutator(const G& a, const G& b) {
+    return a. inverse() * b.inverse() * a * b;
+}
+
+} // namespace algebra
+\end{verbatim}
+
+\vspace{1cm}
+
+\textbf{\large Приложение Е. Модульные тесты}
+\addcontentsline{toc}{section}{Приложение Е. Модульные тесты}
+
+\vspace{0.5cm}
+
+\begin{verbatim}
+#include <gtest/gtest.h>
+#include "cyclic_group. hpp"
+#include "permutation_group.hpp"
+#include "axiom_validator.hpp"
+#include "element_order.hpp"
+
+using namespace algebra;
+
+class CyclicGroupTest : public ::testing::Test {
+protected:
+    using Z6 = CyclicGroup<6>;
+    std::vector<Z6> elements = generate_cyclic_group<6>();
+};
+
+TEST_F(CyclicGroupTest, IdentityElement) {
+    Z6 e = Z6::identity();
+    EXPECT_EQ(e. value(), 0);
+    for (const auto& elem : elements) {
+        EXPECT_EQ(elem * e, elem);
+        EXPECT_EQ(e * elem, elem);
+    }
+}
+
+TEST_F(CyclicGroupTest, InverseElement) {
+    Z6 e = Z6::identity();
+    for (const auto& elem : elements) {
+        Z6 inv = elem.inverse();
+        EXPECT_EQ(elem * inv, e);
+        EXPECT_EQ(inv * elem, e);
+    }
+}
+
+TEST_F(CyclicGroupTest, ElementOrders) {
+    EXPECT_EQ(element_order(Z6(0)), 1);
+    EXPECT_EQ(element_order(Z6(1)), 6);
+    EXPECT_EQ(element_order(Z6(2)), 3);
+    EXPECT_EQ(element_order(Z6(3)), 2);
+}
+
+TEST_F(CyclicGroupTest, AxiomValidation) {
+    GroupAxiomValidator<Z6> validator(elements);
+    for (const auto& result : validator.validate_all()) {
+        EXPECT_TRUE(result.passed);
+    }
+}
+
+TEST(ConceptsTest, StaticAssertions) {
+    static_assert(Group<CyclicGroup<5>>);
+    static_assert(Group<Permutation<4>>);
+}
+
+int main(int argc, char** argv) {
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}
+\end{verbatim}
+
+\newpage

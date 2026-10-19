@@ -1,0 +1,219 @@
+\documentclass{beamer}
+
+\usepackage[T1,T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+
+\usepackage{amsmath}
+\usepackage{wrapfig}
+
+\usepackage{styles/bsupresentation}
+
+\graphicspath{ {images/} }
+
+\title{Обобщённое программирование алгебраических структур на C++20}
+\subtitle{Курсовой проект}
+\author{Шпока Владислав Сергеевич}
+\institute[БГУ]{Белорусский государственный университет \\ ФПМИ, информатика, 3 курс \\ руководитель: Комаровский Игорь Венедиктович}
+\date{Минск, 2025}
+
+\begin{document}
+
+\frame{\titlepage}
+
+\begin{frame}
+	\frametitle{Введение}
+	Современные возможности C++20, в частности концепты, позволяют реализовывать математические абстракции на уровне системы типов с проверкой корректности на этапе компиляции. 
+	
+	\vspace{0.5cm}
+	
+	\textbf{Цель работы:} проектирование и реализация обобщённых классов для описания и анализа алгебраических структур на примере конечных групп.
+	
+	\vspace{0.5cm}
+	
+	\textbf{Задачи: }
+	\begin{itemize}
+		\item Разработать иерархию концептов C++20
+		\item Реализовать конкретные группы
+		\item Реализовать алгоритмы анализа групповой структуры
+		\item Провести тестирование
+	\end{itemize}
+\end{frame}
+
+\begin{frame}
+	\frametitle{Что такое группа}
+	\textbf{Группа} $(G, *)$ — множество $G$ с операцией $*$, удовлетворяющей аксиомам:
+	
+	\begin{enumerate}
+		\item \textbf{Замкнутость: } $\forall a, b \in G: a * b \in G$
+		\item \textbf{Ассоциативность:} $(a * b) * c = a * (b * c)$
+		\item \textbf{Нейтральный элемент:} $\exists e:  e * a = a * e = a$
+		\item \textbf{Обратный элемент:} $\forall a \exists a^{-1}: a * a^{-1} = e$
+	\end{enumerate}
+	
+	\vspace{0.3cm}
+	
+	\textbf{Иерархия структур:}
+	$$\text{Магма} \rightarrow \text{Полугруппа} \rightarrow \text{Моноид} \rightarrow \text{Группа}$$
+\end{frame}
+
+\begin{frame}
+	\frametitle{Концепты C++20}
+	Концепты позволяют формулировать требования к типам: 
+	
+	\vspace{0.3cm}
+	
+	\begin{block}{Реализованная иерархия концептов}
+		\small
+		\texttt{template<typename T>}\\
+		\texttt{concept Group = Monoid<T> \&\& HasInverse<T>;}
+	\end{block}
+	
+	\vspace{0.3cm}
+	
+	\textbf{Преимущества:}
+	\begin{itemize}
+		\item Понятные сообщения об ошибках компиляции
+		\item Документирование требований в коде
+		\item Статическая проверка:  \texttt{static\_assert(Group<CyclicGroup<5>>);}
+	\end{itemize}
+\end{frame}
+
+\begin{frame}
+	\frametitle{Реализованные группы}
+	
+	\begin{block}{Циклическая группа $\mathbb{Z}_n$}
+		Целые числа $\{0, 1, \ldots, n-1\}$ со сложением по модулю $n$
+	\end{block}
+	
+	\begin{block}{Симметрическая группа $S_n$}
+		Все перестановки $n$ элементов с операцией композиции\\
+		Порядок группы: $n!$
+	\end{block}
+	
+	\begin{block}{Мультипликативная группа $\mathbb{Z}_p^*$}
+		Ненулевые вычеты $\{1, \ldots, p-1\}$ с умножением по модулю $p$\\
+		Требование: $p$ — простое (проверяется \texttt{consteval})
+	\end{block}
+\end{frame}
+
+\begin{frame}[fragile]
+	\frametitle{Пример реализации:  циклическая группа}
+	\small
+	\begin{verbatim}
+template<std::size_t N>
+    requires (N > 0)
+class CyclicGroup {
+public:
+    constexpr CyclicGroup operator*(const CyclicGroup& other) const {
+        return CyclicGroup((value_ + other.value_) % N);
+    }
+    
+    static constexpr CyclicGroup identity() {
+        return CyclicGroup(0);
+    }
+    
+    constexpr CyclicGroup inverse() const {
+        return CyclicGroup((N - value_) % N);
+    }
+private:
+    std::size_t value_;
+};
+	\end{verbatim}
+\end{frame}
+
+\begin{frame}
+	\frametitle{Валидатор аксиом}
+	Концепты проверяют только \textbf{синтаксис}, но не \textbf{семантику}. 
+	
+	\vspace{0.3cm}
+	
+	Реализован класс \texttt{GroupAxiomValidator<G>}:
+	
+	\begin{itemize}
+		\item \texttt{check\_closure()} — проверка замкнутости, $O(n^2)$
+		\item \texttt{check\_associativity()} — проверка ассоциативности, $O(n^3)$
+		\item \texttt{check\_identity()} — проверка нейтрального элемента, $O(n)$
+		\item \texttt{check\_inverse()} — проверка обратных элементов, $O(n)$
+	\end{itemize}
+	
+	\vspace{0.3cm}
+	
+	При ошибке возвращается контрпример для диагностики. 
+\end{frame}
+
+\begin{frame}
+	\frametitle{Реализованные алгоритмы}
+	
+	\begin{block}{Вычисление порядка элемента}
+		Последовательное возведение в степень до получения $e$
+	\end{block}
+	
+	\begin{block}{Выделение подгрупп}
+		Генерация циклической подгруппы $\langle a \rangle = \{e, a, a^2, \ldots\}$
+	\end{block}
+	
+	\begin{block}{Таблица Кэли}
+		Построение таблицы умножения, проверка коммутативности
+	\end{block}
+	
+	\begin{block}{Центр и коммутант}
+		$Z(G) = \{z :  zg = gz\}$, $[a,b] = a^{-1}b^{-1}ab$
+	\end{block}
+\end{frame}
+
+\begin{frame}
+	\frametitle{Тестирование}
+	
+	\textbf{Статические проверки (compile-time):}
+	\begin{itemize}
+		\item \texttt{static\_assert(Group<CyclicGroup<5>>);}
+		\item \texttt{consteval} функции для проверки операций
+	\end{itemize}
+	
+	\vspace{0.3cm}
+	
+	\textbf{Модульные тесты (Google Test):}
+	\begin{itemize}
+		\item Проверка нейтрального и обратного элементов
+		\item Проверка ассоциативности
+		\item Проверка порядков элементов в $\mathbb{Z}_6$:  ord(1)=6, ord(2)=3, ord(3)=2
+		\item Проверка некоммутативности $S_3$
+	\end{itemize}
+	
+	\vspace{0.3cm}
+	
+	\textbf{Результат:} все тесты пройдены успешно. 
+\end{frame}
+
+\begin{frame}
+	\frametitle{Результаты работы}
+	\begin{enumerate}
+		\item Разработана иерархия концептов C++20 для алгебраических структур:  \texttt{Magma}, \texttt{Monoid}, \texttt{Group}
+		
+		\item Реализованы три типа групп:  циклическая $\mathbb{Z}_n$, симметрическая $S_n$, мультипликативная $\mathbb{Z}_p^*$
+		
+		\item Реализован валидатор аксиом с возвратом контрпримеров
+		
+		\item Реализованы алгоритмы:  вычисление порядка, поиск подгрупп, таблица Кэли, центр и коммутант
+		
+		\item Проведено тестирование:  статические проверки и модульные тесты
+	\end{enumerate}
+\end{frame}
+
+\begin{frame}
+	\frametitle{Перспективы развития}
+	\begin{itemize}
+		\item Расширение на другие структуры:  кольца, поля, модули
+		\item Алгоритмы проверки изоморфизма групп
+		\item Вычисление факторгрупп $G/H$
+		\item Построение группы автоморфизмов
+		\item Интеграция с библиотеками линейной алгебры
+	\end{itemize}
+	
+	\vspace{0.5cm}
+	
+	\centering
+	\textbf{Спасибо за внимание! }
+\end{frame}
+
+\end{document}

@@ -1,0 +1,1035 @@
+\chapter{ТЕОРЕТИЧЕСКИЕ ОСНОВЫ ТЕОРИИ ГРУПП И ОБОБЩЁННОГО ПРОГРАММИРОВАНИЯ}
+
+\section{Основы теории групп}
+
+\subsection{Определение группы и аксиомы}
+
+Группа является одним из фундаментальных понятий современной алгебры. Теория групп возникла в XIX веке из работ Э. Галуа по разрешимости алгебраических уравнений в радикалах и с тех пор нашла применение в самых разнообразных областях математики и её приложений. 
+
+\textbf{Группа}~--- это алгебраическая структура $(G, *)$, состоящая из непустого множества $G$ и бинарной операции $*:  G \times G \rightarrow G$, удовлетворяющей следующим аксиомам [1, гл.~3]:
+
+\begin{enumerate}
+    \item \textbf{Замкнутость. } Для любых элементов $a, b \in G$ результат операции $a * b$ также принадлежит множеству $G$: 
+    $$\forall a, b \in G: a * b \in G$$
+    
+    \item \textbf{Ассоциативность.} Для любых трёх элементов $a, b, c \in G$ выполняется равенство:
+    $$(a * b) * c = a * (b * c)$$
+    
+    \item \textbf{Существование нейтрального элемента.} Существует элемент $e \in G$, называемый нейтральным (или единичным), такой что для любого $a \in G$:
+    $$e * a = a * e = a$$
+    
+    \item \textbf{Существование обратного элемента.} Для каждого элемента $a \in G$ существует элемент $a^{-1} \in G$, называемый обратным к $a$, такой что:
+    $$a * a^{-1} = a^{-1} * a = e$$
+\end{enumerate}
+
+Если дополнительно выполняется условие коммутативности $a * b = b * a$ для всех $a, b \in G$, то группа называется \textbf{абелевой} (или коммутативной).
+
+Помимо группы, существует иерархия более слабых алгебраических структур: 
+\begin{itemize}
+    \item \textbf{Магма}~--- множество с замкнутой бинарной операцией (выполняется только аксиома 1).
+    \item \textbf{Полугруппа}~--- магма, в которой операция ассоциативна (аксиомы 1 и 2).
+    \item \textbf{Моноид}~--- полугруппа с нейтральным элементом (аксиомы 1, 2 и 3).
+\end{itemize}
+
+На рисунке~1. 1 представлена иерархия алгебраических структур.
+
+\begin{figure}[H]
+	\center{
+	\begin{tikzpicture}[node distance=1.5cm]
+        \node (magma) [draw, rectangle, minimum width=3cm] {Магма};
+        \node (semigroup) [draw, rectangle, minimum width=3cm, below of=magma] {Полугруппа};
+        \node (monoid) [draw, rectangle, minimum width=3cm, below of=semigroup] {Моноид};
+        \node (group) [draw, rectangle, minimum width=3cm, below of=monoid] {Группа};
+        \node (abelian) [draw, rectangle, minimum width=3cm, below of=group] {Абелева группа};
+        
+        \draw[->] (magma) -- (semigroup) node[midway, right] {+ ассоц. };
+        \draw[->] (semigroup) -- (monoid) node[midway, right] {+ нейтр.};
+        \draw[->] (monoid) -- (group) node[midway, right] {+ обратн.};
+        \draw[->] (group) -- (abelian) node[midway, right] {+ коммут. };
+    \end{tikzpicture}
+    }
+	\caption{Иерархия алгебраических структур}
+\end{figure}
+
+
+\subsection{Примеры групп}
+
+Рассмотрим несколько классических примеров групп, которые будут реализованы в практической части работы [1, гл.~4]. 
+
+\textbf{Циклическая группа $\mathbb{Z}_n$. } Множество целых чисел $\{0, 1, 2, \ldots, n-1\}$ с операцией сложения по модулю $n$ образует группу. Нейтральным элементом является $0$, а обратным к элементу $a$ является $(n - a) \mod n$. Групповая операция определяется как: 
+$$a *b = (a + b) \mod n$$
+
+Циклические группы являются абелевыми и играют важную роль в теории чисел и криптографии.
+
+\textbf{Симметрическая группа $S_n$.} Множество всех перестановок $n$ элементов с операцией композиции образует группу, называемую симметрической группой степени $n$. Порядок этой группы равен $n!$. Нейтральным элементом является тождественная перестановка, а обратным к перестановке $\sigma$~--- перестановка $\sigma^{-1}$, такая что $\sigma \circ \sigma^{-1} = \text{id}$.
+
+Для $n \geq 3$ симметрическая группа не является абелевой, что делает её интересным объектом для тестирования алгоритмов анализа групповой структуры.
+
+\textbf{Мультипликативная группа $\mathbb{Z}_p^*$.} Для простого числа $p$ множество ненулевых вычетов $\{1, 2, \ldots, p-1\}$ с операцией умножения по модулю $p$ образует группу порядка $p-1$. Существование обратного элемента гарантируется малой теоремой Ферма: 
+$$a^{p-1} \equiv 1 \pmod{p} \Rightarrow a^{-1} \equiv a^{p-2} \pmod{p}$$
+
+\textbf{Общая линейная группа $GL(n, \mathbb{Z}_p)$.} Множество обратимых матриц размера $n \times n$ над полем $\mathbb{Z}_p$ с операцией матричного умножения образует группу. Матрица обратима тогда и только тогда, когда её определитель отличен от нуля по модулю $p$. 
+
+
+\subsection{Подгруппы и теорема Лагранжа}
+
+\textbf{Подгруппа}~--- это подмножество $H \subseteq G$ группы $G$, которое само является группой относительно той же операции.  Для проверки того, является ли подмножество подгруппой, используется следующий критерий [1, гл.~5]: 
+
+\textbf{Критерий подгруппы.} Непустое подмножество $H \subseteq G$ является подгруппой тогда и только тогда, когда для любых $a, b \in H$ выполняется $a * b^{-1} \in H$. 
+
+Эквивалентная формулировка: $H$ является подгруппой, если: 
+\begin{enumerate}
+    \item $e \in H$ (содержит нейтральный элемент);
+    \item $\forall a, b \in H: a * b \in H$ (замкнута относительно операции);
+    \item $\forall a \in H: a^{-1} \in H$ (замкнута относительно взятия обратного).
+\end{enumerate}
+
+Одним из важнейших результатов теории конечных групп является теорема Лагранжа. 
+
+\textbf{Теорема Лагранжа.} Если $H$~--- подгруппа конечной группы $G$, то порядок $H$ делит порядок $G$: 
+$$|H| \mid |G|$$
+
+Число $[G:H] = |G|/|H|$ называется \textbf{индексом} подгруппы $H$ в группе $G$. 
+
+Из теоремы Лагранжа следует, что порядок любого элемента конечной группы делит порядок группы. 
+
+
+\subsection{Порядок элемента группы}
+
+\textbf{Порядок элемента} $a$ группы $G$~--- это наименьшее натуральное число $n$, такое что $a^n = e$, где $e$~--- нейтральный элемент.  Если такого числа не существует, говорят, что элемент имеет бесконечный порядок.  Порядок элемента $a$ обозначается $\text{ord}(a)$ или $|a|$. 
+
+Для конечных групп порядок любого элемента конечен и делит порядок группы (следствие теоремы Лагранжа).
+
+Вычисление порядка элемента производится последовательным возведением в степень: 
+$$a^1, a^2, a^3, \ldots$$
+до тех пор, пока не будет получен нейтральный элемент. 
+
+Элементы, порядок которых равен порядку группы, называются \textbf{генераторами} (или образующими). Группа, порождённая одним элементом, называется циклической. 
+
+
+\subsection{Центр и коммутант группы}
+
+\textbf{Центр группы} $Z(G)$~--- это множество всех элементов группы, коммутирующих со всеми остальными элементами [1, гл.~6]: 
+$$Z(G) = \{z \in G : zg = gz \text{ для всех } g \in G\}$$
+
+Центр всегда является нормальной подгруппой группы $G$. Для абелевой группы $Z(G) = G$. 
+
+\textbf{Коммутатор} двух элементов $a$ и $b$ определяется как:
+$$[a, b] = a^{-1}b^{-1}ab$$
+
+Коммутатор равен нейтральному элементу тогда и только тогда, когда $a$ и $b$ коммутируют.
+
+\textbf{Коммутант} (или производная подгруппа) $G'$~--- это подгруппа, порождённая всеми коммутаторами: 
+$$G' = \langle [a, b] : a, b \in G \rangle$$
+
+Коммутант характеризует «степень некоммутативности» группы:  $G' = \{e\}$ тогда и только тогда, когда $G$ абелева. 
+
+
+
+\section{Обобщённое программирование в C++}
+
+\subsection{Концепция обобщённого программирования}
+
+Обобщённое программирование~--- это парадигма программирования, основанная на идее написания кода, который может работать с различными типами данных без изменения исходного кода алгоритма. Основным механизмом реализации обобщённого программирования в C++ являются шаблоны (templates) [3, гл.~1]. 
+
+Ключевые принципы обобщённого программирования: 
+\begin{itemize}
+    \item \textbf{Параметрический полиморфизм}~--- возможность определять функции и типы, параметризованные другими типами. 
+    \item \textbf{Абстракция от типов}~--- алгоритмы формулируются в терминах абстрактных требований к типам, а не конкретных типов.
+    \item \textbf{Повторное использование кода}~--- один шаблонный алгоритм может работать с любыми типами, удовлетворяющими требованиям. 
+\end{itemize}
+
+Библиотека Boost Graph Library демонстрирует эффективное применение обобщённого программирования к математическим структурам.  Алгоритмы BGL параметризованы концепциями графов, что позволяет применять их к любым структурам данных, удовлетворяющим соответствующим требованиям [2, гл.~2].  Аналогичный подход можно применить к алгебраическим структурам. 
+
+
+\subsection{Шаблоны классов и функций}
+
+\textbf{Шаблон функции}~--- это обобщённое определение функции, параметризованное одним или несколькими типами [3, гл.~2]: 
+
+\begin{verbatim}
+template<typename T>
+T max(T a, T b) {
+    return (a > b) ? a : b;
+}
+\end{verbatim}
+
+\textbf{Шаблон класса}~--- это обобщённое определение класса: 
+
+\begin{verbatim}
+template<typename T, std::size_t N>
+class Array {
+    T data[N];
+public:
+    T& operator[](std::size_t i) { return data[i]; }
+};
+\end{verbatim}
+
+Шаблоны могут иметь параметры-типы (typename/class), параметры-значения (целые числа, указатели) и параметры-шаблоны. 
+
+\textbf{Специализация шаблонов} позволяет предоставить особую реализацию для конкретных типов или значений параметров:
+
+\begin{verbatim}
+// Полная специализация
+template<>
+class Array<bool, 8> {
+    unsigned char data; // компактное хранение 8 битов
+};
+
+// Частичная специализация
+template<typename T>
+class Array<T, 0> {}; // пустой массив
+\end{verbatim}
+
+
+\subsection{SFINAE и enable\_if}
+
+\textbf{SFINAE} (Substitution Failure Is Not An Error)~--- принцип, согласно которому ошибка подстановки при выводе типов шаблона не является ошибкой компиляции, а лишь исключает данную специализацию из рассмотрения [3, гл.~8]. 
+
+Механизм \texttt{std::enable\_if} использует SFINAE для условного включения перегрузок функций или специализаций классов:
+
+\begin{verbatim}
+template<typename T>
+typename std::enable_if<std:: is_integral<T>::value, T>::type
+gcd(T a, T b) {
+    while (b != 0) {
+        T t = b;
+        b = a % b;
+        a = t;
+    }
+    return a;
+}
+\end{verbatim}
+
+Эта функция будет доступна только для целочисленных типов.  Для других типов произойдёт ошибка подстановки, и функция будет исключена из набора кандидатов.
+
+До появления концептов в C++20 механизмы SFINAE и \texttt{enable\_if} были основными инструментами для ограничения шаблонов. 
+
+
+
+\section{Метапрограммирование шаблонов}
+
+\subsection{Основы метапрограммирования}
+
+\textbf{Метапрограммирование шаблонов}~--- это техника программирования, при которой шаблоны используются для выполнения вычислений на этапе компиляции [4, гл.~1].  Компилятор C++ по сути является интерпретатором функционального языка, где «функциями» являются шаблоны.
+
+Основные возможности метапрограммирования:
+\begin{itemize}
+    \item Вычисление значений на этапе компиляции
+    \item Генерация типов на основе других типов
+    \item Условная компиляция кода
+    \item Статические проверки корректности
+\end{itemize}
+
+\textbf{Type traits} (свойства типов)~--- это шаблонные классы, предоставляющие информацию о типах на этапе компиляции [6, гл.~4]: 
+
+\begin{verbatim}
+#include <type_traits>
+
+static_assert(std::is_integral<int>::value);
+static_assert(std::is_same<int, int32_t>::value);
+static_assert(std::is_trivially_copyable<MyClass>::value);
+\end{verbatim}
+
+
+\subsection{Рекурсивные и вариативные шаблоны}
+
+\textbf{Рекурсивные шаблоны} позволяют выполнять итеративные вычисления на этапе компиляции.  Классический пример~--- вычисление факториала [5, гл.~2]: 
+
+\begin{verbatim}
+template<unsigned N>
+struct Factorial {
+    static constexpr unsigned value = N * Factorial<N-1>::value;
+};
+
+template<>
+struct Factorial<0> {
+    static constexpr unsigned value = 1;
+};
+
+static_assert(Factorial<5>:: value == 120);
+\end{verbatim}
+
+\textbf{Вариативные шаблоны} (variadic templates), введённые в C++11, позволяют создавать шаблоны с произвольным числом параметров [3, гл.~12]:
+
+\begin{verbatim}
+template<typename... Args>
+auto sum(Args... args) {
+    return (args + ...); // fold expression (C++17)
+}
+
+auto result = sum(1, 2, 3, 4, 5); // 15
+\end{verbatim}
+
+Вариативные шаблоны особенно полезны для реализации обобщённых кортежей, функций с переменным числом аргументов и метапрограммирования на последовательностях типов.
+
+
+\subsection{Библиотека Boost.MPL}
+
+Boost Meta-Programming Library (MPL)~--- это библиотека для метапрограммирования, предоставляющая богатый набор метафункций и последовательностей типов [5, гл.~3]. 
+
+\textbf{Метафункция}~--- это шаблонный класс, принимающий типы в качестве параметров и возвращающий тип или значение через вложенный член \texttt{type} или \texttt{value}: 
+
+\begin{verbatim}
+template<typename T>
+struct add_pointer {
+    using type = T*;
+};
+
+using int_ptr = add_pointer<int>:: type; // int*
+\end{verbatim}
+
+Boost. MPL предоставляет последовательности типов (vector, list, set) и алгоритмы над ними (transform, filter, fold), аналогичные алгоритмам STL, но работающие на этапе компиляции. 
+
+Хотя C++20 существенно упростил многие задачи метапрограммирования благодаря концептам и расширенным constexpr-вычислениям, понимание принципов MPL остаётся важным для глубокого понимания возможностей языка. 
+
+
+
+\section{Новые возможности C++20}
+
+\subsection{Концепты (Concepts)}
+
+\textbf{Концепты}~--- это именованные наборы требований к типам, которые могут использоваться для ограничения шаблонных параметров [7, гл.~3].  Концепты были введены в C++20 и представляют собой революционное улучшение системы шаблонов. 
+
+Синтаксис объявления концепта:
+
+\begin{verbatim}
+template<typename T>
+concept Addable = requires(T a, T b) {
+    { a + b } -> std::convertible_to<T>;
+};
+\end{verbatim}
+
+Концепт \texttt{Addable} требует, чтобы для типа \texttt{T} была определена операция сложения, результат которой приводим к типу \texttt{T}. 
+
+\textbf{Requires-выражения} позволяют формулировать сложные требования к типам: 
+
+\begin{verbatim}
+template<typename T>
+concept Group = requires(T a, T b) {
+    { a * b } -> std::convertible_to<T>;      // бинарная операция
+    { T:: identity() } -> std::convertible_to<T>; // нейтральный элемент
+    { a.inverse() } -> std::convertible_to<T>;   // обратный элемент
+};
+\end{verbatim}
+
+Способы использования концептов для ограничения шаблонов: 
+
+\begin{verbatim}
+// 1. В качестве ограничения шаблонного параметра
+template<Group G>
+G power(G base, int exp);
+
+// 2. С помощью requires-clause
+template<typename G>
+    requires Group<G>
+G power(G base, int exp);
+
+// 3. Trailing requires-clause
+template<typename G>
+G power(G base, int exp) requires Group<G>;
+\end{verbatim}
+
+Преимущества концептов: 
+\begin{itemize}
+    \item Понятные сообщения об ошибках при несоответствии типа требованиям
+    \item Документирование требований к типам в коде
+    \item Перегрузка функций на основе свойств типов
+    \item Повышение читаемости шаблонного кода
+\end{itemize}
+
+
+\subsection{Constexpr-расширения}
+
+C++20 существенно расширил возможности \texttt{constexpr}, позволяя выполнять на этапе компиляции операции, которые ранее были доступны только во время выполнения [7, гл.~4]. 
+
+Основные расширения \texttt{constexpr} в C++20:
+\begin{itemize}
+    \item Виртуальные функции могут быть \texttt{constexpr}
+    \item Разрешено использование \texttt{dynamic\_cast} и \texttt{typeid}
+    \item Разрешены \texttt{try-catch} блоки (но исключения не могут быть выброшены)
+    \item Разрешено изменение активного члена \texttt{union}
+    \item Поддержка \texttt{std::string} и \texttt{std::vector} в constexpr-контексте
+\end{itemize}
+
+\textbf{consteval}~--- спецификатор, указывающий, что функция должна вызываться только на этапе компиляции [7, гл.~4]: 
+
+\begin{verbatim}
+consteval bool is_prime(unsigned n) {
+    if (n < 2) return false;
+    if (n == 2) return true;
+    if (n % 2 == 0) return false;
+    for (unsigned i = 3; i * i <= n; i += 2) {
+        if (n % i == 0) return false;
+    }
+    return true;
+}
+
+// Вычисляется на этапе компиляции
+static_assert(is_prime(17));
+static_assert(! is_prime(18));
+\end{verbatim}
+
+Функции \texttt{consteval} также называются «немедленными функциями» (immediate functions). В отличие от \texttt{constexpr}-функций, они не могут вызываться во время выполнения программы. 
+
+
+\subsection{Оператор трёхстороннего сравнения}
+
+C++20 вводит оператор \texttt{<=>}, называемый «spaceship operator» или оператором трёхстороннего сравнения [7, гл.~2]:
+
+\begin{verbatim}
+auto operator<=>(const MyClass&) const = default;
+\end{verbatim}
+
+Этот оператор позволяет автоматически генерировать все операторы сравнения (\texttt{<}, \texttt{>}, \texttt{<=}, \texttt{>=}, \texttt{==}, \texttt{!=}) на основе одного объявления, что существенно упрощает реализацию сравнимых типов. 
+
+
+\subsection{Модули C++20}
+
+\textbf{Модули}~--- это новый механизм организации кода, призванный заменить систему заголовочных файлов и препроцессорных включений [7, гл.~13]: 
+
+\begin{verbatim}
+// algebra.ixx - интерфейс модуля
+export module algebra;
+
+export template<typename T>
+concept Group = /* ... */;
+
+export template<Group G>
+class CyclicGroup { /* ... */ };
+\end{verbatim}
+
+Преимущества модулей: 
+\begin{itemize}
+    \item Значительное ускорение компиляции
+    \item Изоляция деталей реализации
+    \item Устранение проблем с макросами и множественным включением
+    \item Явный контроль экспортируемых символов
+\end{itemize}
+
+
+
+\section{Обзор подходов Boost Graph Library}
+
+\subsection{Архитектурные принципы BGL}
+
+Boost Graph Library представляет собой образец применения обобщённого программирования к математическим структурам [2, гл.~1]. Архитектура BGL основана на нескольких ключевых принципах:
+
+\textbf{Разделение алгоритмов и структур данных. } Алгоритмы BGL (поиск в ширину, поиск кратчайшего пути и др.) не зависят от конкретного представления графа.  Они работают с любой структурой данных, удовлетворяющей соответствующим концепциям.
+
+\textbf{Концепции графов.} BGL определяет иерархию концепций: 
+\begin{itemize}
+    \item \texttt{Graph}~--- базовая концепция графа
+    \item \texttt{IncidenceGraph}~--- граф с доступом к рёбрам, инцидентным вершине
+    \item \texttt{BidirectionalGraph}~--- граф с доступом к входящим и исходящим рёбрам
+    \item \texttt{VertexListGraph}~--- граф с итерацией по вершинам
+    \item \texttt{EdgeListGraph}~--- граф с итерацией по рёбрам
+\end{itemize}
+
+\textbf{Посетители (Visitors).} Алгоритмы BGL используют паттерн «посетитель» для расширения функциональности без изменения кода алгоритма. 
+
+
+\subsection{Применение подхода BGL к алгебраическим структурам}
+
+Архитектурные принципы BGL могут быть успешно применены к реализации алгебраических структур: 
+
+\begin{enumerate}
+    \item \textbf{Иерархия концепций. } По аналогии с концепциями графов, определяется иерархия алгебраических концепций:  \texttt{Magma} $\rightarrow$ \texttt{Semigroup} $\rightarrow$ \texttt{Monoid} $\rightarrow$ \texttt{Group}. 
+    
+    \item \textbf{Обобщённые алгоритмы.} Алгоритмы анализа групповой структуры (вычисление порядка, поиск подгрупп) параметризуются концепцией \texttt{Group} и работают с любой реализацией группы.
+    
+    \item \textbf{Адаптеры.} Для существующих типов (например, целых чисел) могут быть созданы адаптеры, приводящие их интерфейс к требуемым концепциям.
+    
+    \item \textbf{Валидаторы.} По аналогии с проверкой свойств графов, реализуются валидаторы аксиом алгебраических структур.
+\end{enumerate}
+
+Такой подход обеспечивает гибкость, расширяемость и типобезопасность реализации, одновременно позволяя использовать проверки на этапе компиляции благодаря концептам C++20.
+
+
+
+\chapter{ПРОЕКТИРОВАНИЕ СИСТЕМЫ КЛАССОВ}
+
+\section{Архитектура системы}
+
+\subsection{Общая структура проекта}
+
+Проект организован по принципу разделения ответственности.  Основные компоненты размещены в следующей структуре каталогов:
+
+\begin{verbatim}
+project/
+├── include/
+│   ├── concepts/          # Концепты алгебраических структур
+│   ├── groups/            # Реализации конкретных групп
+│   ├── validators/        # Валидаторы аксиом
+│   └── algorithms/        # Алгоритмы анализа
+├── tests/                 # Модульные тесты
+└── examples/              # Примеры использования
+\end{verbatim}
+
+Проект реализован как header-only библиотека, что упрощает интеграцию и позволяет компилятору выполнять агрессивные оптимизации шаблонного кода. 
+
+
+\subsection{Диаграмма классов}
+
+На рисунке~2. 1 представлена UML-диаграмма основных компонентов системы. 
+
+\begin{figure}[H]
+	\center{
+	\begin{tikzpicture}[
+	    concept/.style={draw, rectangle, rounded corners, minimum width=3. 5cm, minimum height=1cm, align=center},
+	    class/.style={draw, rectangle, minimum width=4cm, minimum height=1.5cm, align=center},
+	    arrow/.style={->, >=stealth}
+	]
+        % Концепты
+        \node (magma) [concept] at (0, 6) {\texttt{<<concept>>}\\Magma};
+        \node (monoid) [concept] at (0, 4) {\texttt{<<concept>>}\\Monoid};
+        \node (group) [concept] at (0, 2) {\texttt{<<concept>>}\\Group};
+        
+        % Классы групп
+        \node (cyclic) [class] at (5, 5) {\texttt{CyclicGroup<N>}};
+        \node (perm) [class] at (5, 3) {\texttt{Permutation<N>}};
+        \node (mult) [class] at (5, 1) {\texttt{MultiplicativeGroup<P>}};
+        
+        % Связи
+        \draw[arrow] (monoid) -- (magma);
+        \draw[arrow] (group) -- (monoid);
+        
+        \draw[dashed, arrow] (cyclic) -- (group);
+        \draw[dashed, arrow] (perm) -- (group);
+        \draw[dashed, arrow] (mult) -- (group);
+    \end{tikzpicture}
+    }
+	\caption{Диаграмма классов системы}
+\end{figure}
+
+Пунктирные стрелки обозначают отношение «удовлетворяет концепту».  Каждый класс группы реализует интерфейс, требуемый концептом \texttt{Group}. 
+
+
+\subsection{Иерархия концептов}
+
+Иерархия концептов отражает математическую иерархию алгебраических структур.  Каждый последующий концепт добавляет новые требования к предыдущему:
+
+$$\texttt{Magma} \rightarrow \texttt{Semigroup} \rightarrow \texttt{Monoid} \rightarrow \texttt{Group} \rightarrow \texttt{AbelianGroup}$$
+
+Такая организация позволяет: 
+\begin{itemize}
+    \item Писать алгоритмы с минимальными требованиями к типам
+    \item Автоматически применять алгоритмы к более «богатым» структурам
+    \item Документировать требования в самом коде
+\end{itemize}
+
+
+
+\section{Разработка концептов C++20}
+
+\subsection{Базовые концепты}
+
+Концепт \texttt{Magma} требует наличия замкнутой бинарной операции: 
+
+\begin{verbatim}
+template<typename T>
+concept HasBinaryOp = requires(T a, T b) {
+    { a * b } -> std::convertible_to<T>;
+};
+
+template<typename T>
+concept Magma = HasBinaryOp<T> && std::regular<T>;
+\end{verbatim}
+
+Требование \texttt{std::regular<T>} гарантирует, что тип поддерживает копирование, присваивание и сравнение на равенство~--- базовые операции, необходимые для работы с элементами множества. 
+
+
+\subsection{Концепты моноида и группы}
+
+Концепт \texttt{Monoid} добавляет требование существования нейтрального элемента:
+
+\begin{verbatim}
+template<typename T>
+concept HasIdentity = requires {
+    { T::identity() } -> std::convertible_to<T>;
+};
+
+template<typename T>
+concept Monoid = Magma<T> && HasIdentity<T>;
+\end{verbatim}
+
+Концепт \texttt{Group} добавляет требование существования обратного элемента: 
+
+\begin{verbatim}
+template<typename T>
+concept HasInverse = requires(T a) {
+    { a.inverse() } -> std::convertible_to<T>;
+};
+
+template<typename T>
+concept Group = Monoid<T> && HasInverse<T>;
+\end{verbatim}
+
+
+\subsection{Ограничения концептов}
+
+Важно понимать, что концепты C++ проверяют только \textit{синтаксические} требования, но не \textit{семантические}.  Концепт \texttt{Group} гарантирует, что: 
+\begin{itemize}
+    \item Существует операция \texttt{operator*}
+    \item Существует статический метод \texttt{identity()}
+    \item Существует метод \texttt{inverse()}
+\end{itemize}
+
+Однако концепт \textbf{не проверяет}, что: 
+\begin{itemize}
+    \item Операция ассоциативна
+    \item \texttt{identity()} действительно является нейтральным элементом
+    \item \texttt{inverse()} действительно возвращает обратный элемент
+\end{itemize}
+
+Для проверки семантических требований (аксиом) разработаны специальные валидаторы, выполняющие проверку во время выполнения программы. 
+
+
+
+\section{Проектирование валидаторов аксиом}
+
+\subsection{Структура результата проверки}
+
+Каждая проверка аксиомы возвращает структурированный результат:
+
+\begin{verbatim}
+struct ValidationResult {
+    bool passed;                            // Успешность проверки
+    std::string axiom_name;                 // Название аксиомы
+    std::optional<std::string> counterexample; // Контрпример при ошибке
+    
+    explicit operator bool() const { return passed; }
+};
+\end{verbatim}
+
+Наличие контрпримера позволяет быстро диагностировать ошибки в реализации групп.
+
+
+\subsection{Класс валидатора}
+
+Валидатор параметризован концептом \texttt{Group} и принимает вектор элементов группы:
+
+\begin{verbatim}
+template<Group G>
+class GroupAxiomValidator {
+public: 
+    explicit GroupAxiomValidator(const std::vector<G>& elements);
+    
+    ValidationResult check_closure() const;
+    ValidationResult check_associativity() const;
+    ValidationResult check_identity() const;
+    ValidationResult check_inverse() const;
+    
+    std::vector<ValidationResult> validate_all() const;
+
+private:
+    std::vector<G> elements_;
+};
+\end{verbatim}
+
+
+\subsection{Сложность проверок}
+
+Сложность проверки аксиом зависит от размера группы $|G| = n$:
+
+\begin{itemize}
+    \item \textbf{Замкнутость}: $O(n^2)$~--- проверка всех пар элементов
+    \item \textbf{Ассоциативность}: $O(n^3)$~--- проверка всех троек элементов
+    \item \textbf{Нейтральный элемент}: $O(n)$~--- проверка для каждого элемента
+    \item \textbf{Обратный элемент}: $O(n)$~--- проверка для каждого элемента
+\end{itemize}
+
+Проверка ассоциативности является наиболее ресурсоёмкой. Для больших групп может потребоваться оптимизация (например, проверка на случайной выборке троек).
+
+
+
+\chapter{РЕАЛИЗАЦИЯ КОНКРЕТНЫХ ГРУПП}
+
+\section{Циклическая группа $\mathbb{Z}_n$}
+
+\subsection{Математическое описание}
+
+Циклическая группа $\mathbb{Z}_n$ состоит из целых чисел $\{0, 1, \ldots, n-1\}$ с операцией сложения по модулю $n$.  Это простейший пример конечной группы, обладающий следующими свойствами: 
+\begin{itemize}
+    \item Порядок группы равен $n$
+    \item Группа абелева (коммутативна)
+    \item Нейтральный элемент~--- $0$
+    \item Обратный к $a$~--- это $(n - a) \mod n$
+    \item Генераторами являются элементы, взаимно простые с $n$
+\end{itemize}
+
+
+\subsection{Реализация класса}
+
+Класс \texttt{CyclicGroup<N>} параметризован порядком группы: 
+
+\begin{verbatim}
+template<std::size_t N>
+    requires (N > 0)
+class CyclicGroup {
+public: 
+    static constexpr std::size_t order = N;
+    
+    constexpr CyclicGroup() : value_(0) {}
+    constexpr explicit CyclicGroup(std::size_t val) : value_(val % N) {}
+    
+    constexpr CyclicGroup operator*(const CyclicGroup& other) const {
+        return CyclicGroup((value_ + other.value_) % N);
+    }
+    
+    static constexpr CyclicGroup identity() {
+        return CyclicGroup(0);
+    }
+    
+    constexpr CyclicGroup inverse() const {
+        return CyclicGroup((N - value_) % N);
+    }
+    
+    constexpr auto operator<=>(const CyclicGroup&) const = default;
+    constexpr std::size_t value() const { return value_; }
+
+private:
+    std::size_t value_;
+};
+\end{verbatim}
+
+Ключевые особенности реализации:
+\begin{itemize}
+    \item Использование \texttt{constexpr} позволяет выполнять операции на этапе компиляции
+    \item Ограничение \texttt{requires (N > 0)} предотвращает создание пустой группы
+    \item Оператор \texttt{<=>} автоматически генерирует все операторы сравнения
+    \item Значение автоматически приводится к диапазону $[0, N)$ при создании
+\end{itemize}
+
+
+\subsection{Статическая проверка концепта}
+
+Корректность реализации проверяется на этапе компиляции: 
+
+\begin{verbatim}
+static_assert(Group<CyclicGroup<5>>, 
+              "CyclicGroup must satisfy Group concept");
+\end{verbatim}
+
+Если класс не удовлетворяет концепту \texttt{Group}, компиляция завершится с понятным сообщением об ошибке. 
+
+
+
+\section{Группа перестановок $S_n$}
+
+\subsection{Математическое описание}
+
+Симметрическая группа $S_n$~--- это группа всех перестановок множества из $n$ элементов с операцией композиции.  Свойства группы:
+\begin{itemize}
+    \item Порядок группы равен $n! $
+    \item Для $n \geq 3$ группа не абелева
+    \item Нейтральный элемент~--- тождественная перестановка
+    \item Обратная перестановка получается обращением отображения
+\end{itemize}
+
+
+\subsection{Реализация класса}
+
+Перестановка представляется массивом образов элементов:
+
+\begin{verbatim}
+template<std::size_t N>
+    requires (N > 0)
+class Permutation {
+public:
+    static constexpr std::size_t degree = N;
+    
+    constexpr Permutation() {
+        std::iota(perm_.begin(), perm_.end(), 0);
+    }
+    
+    constexpr Permutation operator*(const Permutation& other) const {
+        std::array<std::size_t, N> result;
+        for (std:: size_t i = 0; i < N; ++i) {
+            result[i] = perm_[other.perm_[i]];
+        }
+        return Permutation(result);
+    }
+    
+    constexpr Permutation inverse() const {
+        std::array<std::size_t, N> result;
+        for (std::size_t i = 0; i < N; ++i) {
+            result[perm_[i]] = i;
+        }
+        return Permutation(result);
+    }
+    
+    constexpr int sign() const {
+        int inversions = 0;
+        for (std::size_t i = 0; i < N; ++i) {
+            for (std::size_t j = i + 1; j < N; ++j) {
+                if (perm_[i] > perm_[j]) ++inversions;
+            }
+        }
+        return (inversions % 2 == 0) ? 1 : -1;
+    }
+
+private:
+    std::array<std::size_t, N> perm_;
+};
+\end{verbatim}
+
+Метод \texttt{sign()} вычисляет знак перестановки (чётность), который определяется как $(-1)^k$, где $k$~--- число инверсий. 
+
+
+
+\section{Мультипликативная группа $\mathbb{Z}_p^*$}
+
+\subsection{Математическое описание}
+
+Для простого числа $p$ множество ненулевых вычетов $\{1, 2, \ldots, p-1\}$ образует группу относительно умножения по модулю $p$.  Эта группа циклична и имеет порядок $p-1$. 
+
+Для вычисления обратного элемента используется расширенный алгоритм Евклида или малая теорема Ферма: 
+$$a^{-1} \equiv a^{p-2} \pmod{p}$$
+
+
+\subsection{Реализация с consteval-проверкой простоты}
+
+\begin{verbatim}
+consteval bool is_prime(std:: size_t n) {
+    if (n < 2) return false;
+    if (n == 2) return true;
+    if (n % 2 == 0) return false;
+    for (std:: size_t i = 3; i * i <= n; i += 2) {
+        if (n % i == 0) return false;
+    }
+    return true;
+}
+
+template<std::size_t P>
+    requires (is_prime(P))
+class MultiplicativeGroup {
+    // ... 
+};
+\end{verbatim}
+
+Использование \texttt{consteval} гарантирует, что проверка простоты выполняется на этапе компиляции.  Попытка создать \texttt{MultiplicativeGroup<6>} приведёт к ошибке компиляции.
+
+
+
+\chapter{АЛГОРИТМЫ АНАЛИЗА ГРУППОВОЙ СТРУКТУРЫ}
+
+\section{Вычисление порядка элемента}
+
+\subsection{Алгоритм}
+
+Порядок элемента $a$ вычисляется последовательным умножением на $a$ до получения нейтрального элемента: 
+
+\begin{verbatim}
+template<Group G>
+constexpr std::size_t element_order(const G& elem, 
+                                     std::size_t max_order = 10000) {
+    G current = elem;
+    G identity = G::identity();
+    
+    for (std::size_t order = 1; order <= max_order; ++order) {
+        if (current == identity) {
+            return order;
+        }
+        current = current * elem;
+    }
+    return 0; // Порядок не найден
+}
+\end{verbatim}
+
+Сложность алгоритма~--- $O(\text{ord}(a))$, где $\text{ord}(a)$~--- порядок элемента.
+
+
+\subsection{Поиск генераторов}
+
+Генераторы группы~--- это элементы, порождающие всю группу. Для конечной группы генератором является элемент максимального порядка (для циклических групп) или множество элементов, порождающих все остальные. 
+
+\begin{verbatim}
+template<Group G>
+std::vector<G> find_generators(const std::vector<G>& elements) {
+    std::size_t max_order = 0;
+    for (const auto& elem : elements) {
+        max_order = std::max(max_order, element_order(elem));
+    }
+    return elements_of_order(elements, max_order);
+}
+\end{verbatim}
+
+
+
+\section{Выделение подгрупп}
+
+\subsection{Генерация циклической подгруппы}
+
+Циклическая подгруппа, порождённая элементом $a$, состоит из всех степеней $a$: 
+$$\langle a \rangle = \{e, a, a^2, \ldots, a^{n-1}\}$$
+
+где $n = \text{ord}(a)$.
+
+\begin{verbatim}
+template<Group G>
+std::vector<G> generate_cyclic_subgroup(const G& generator) {
+    std::vector<G> subgroup;
+    G current = G::identity();
+    
+    do {
+        subgroup.push_back(current);
+        current = current * generator;
+    } while (current != G::identity());
+    
+    return subgroup;
+}
+\end{verbatim}
+
+
+\subsection{Генерация подгруппы по множеству генераторов}
+
+Для генерации подгруппы, порождённой множеством элементов, используется итеративное замыкание:
+
+\begin{verbatim}
+template<Group G>
+std::vector<G> generate_subgroup(const std::vector<G>& generators) {
+    std::set<G> subgroup_set;
+    subgroup_set.insert(G::identity());
+    
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        std::set<G> new_elements;
+        
+        for (const auto& a : subgroup_set) {
+            for (const auto& gen : generators) {
+                G prod = a * gen;
+                if (subgroup_set.find(prod) == subgroup_set.end()) {
+                    new_elements. insert(prod);
+                    changed = true;
+                }
+            }
+        }
+        subgroup_set. insert(new_elements.begin(), new_elements.end());
+    }
+    
+    return std::vector<G>(subgroup_set.begin(), subgroup_set.end());
+}
+\end{verbatim}
+
+Алгоритм завершается, когда множество становится замкнутым относительно групповой операции.
+
+
+
+\section{Построение таблицы Кэли}
+
+\subsection{Описание}
+
+Таблица Кэли (таблица умножения группы)~--- это квадратная таблица, в которой на пересечении строки $i$ и столбца $j$ находится результат операции $g_i * g_j$. 
+
+Таблица Кэли полностью определяет структуру конечной группы и позволяет визуально анализировать её свойства: 
+\begin{itemize}
+    \item В каждой строке и столбце каждый элемент встречается ровно один раз (латинский квадрат)
+    \item Группа абелева тогда и только тогда, когда таблица симметрична относительно главной диагонали
+\end{itemize}
+
+
+\subsection{Реализация}
+
+\begin{verbatim}
+template<Group G>
+class CayleyTable {
+public:
+    explicit CayleyTable(const std::vector<G>& elements) 
+        : elements_(elements), size_(elements.size()) {
+        
+        // Создание индексной карты
+        for (std::size_t i = 0; i < size_; ++i) {
+            index_map_[elements_[i]] = i;
+        }
+        
+        // Построение таблицы
+        table_.resize(size_, std::vector<std::size_t>(size_));
+        for (std::size_t i = 0; i < size_; ++i) {
+            for (std::size_t j = 0; j < size_; ++j) {
+                G product = elements_[i] * elements_[j];
+                table_[i][j] = index_map_[product];
+            }
+        }
+    }
+    
+    bool is_abelian() const {
+        for (std::size_t i = 0; i < size_; ++i) {
+            for (std::size_t j = 0; j < size_; ++j) {
+                if (table_[i][j] != table_[j][i]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    
+private:
+    std::vector<G> elements_;
+    std::size_t size_;
+    std:: map<G, std::size_t> index_map_;
+    std::vector<std::vector<std::size_t>> table_;
+};
+\end{verbatim}
+
+Сложность построения таблицы~--- $O(n^2)$, где $n$~--- порядок группы. 
+
+
+
+\section{Центр и коммутант группы}
+
+\subsection{Вычисление центра}
+
+Центр группы $Z(G)$ вычисляется проверкой коммутативности каждого элемента со всеми остальными:
+
+\begin{verbatim}
+template<Group G>
+std::vector<G> center(const std:: vector<G>& group) {
+    std::vector<G> center_elements;
+    
+    for (const auto& z : group) {
+        bool in_center = true;
+        for (const auto& g : group) {
+            if (z * g != g * z) {
+                in_center = false;
+                break;
+            }
+        }
+        if (in_center) {
+            center_elements.push_back(z);
+        }
+    }
+    
+    return center_elements;
+}
+\end{verbatim}
+
+Сложность~--- $O(n^2)$. 
+
+
+\subsection{Вычисление коммутанта}
+
+Коммутант вычисляется как подгруппа, порождённая всеми коммутаторами:
+
+\begin{verbatim}
+template<Group G>
+constexpr G commutator(const G& a, const G& b) {
+    return a. inverse() * b.inverse() * a * b;
+}
+
+template<Group G>
+std:: vector<G> commutator_subgroup(const std::vector<G>& group) {
+    std::set<G> commutators;
+    
+    for (const auto& a : group) {
+        for (const auto& b : group) {
+            commutators.insert(commutator(a, b));
+        }
+    }
+    
+    std::vector<G> generators(commutators.begin(), commutators.end());
+    return generate_subgroup(generators);
+}
+\end{verbatim}
+
+Сложность вычисления всех коммутаторов~--- $O(n^2)$, сложность генерации подгруппы зависит от структуры группы. 

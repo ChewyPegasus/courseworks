@@ -1,0 +1,76 @@
+\section{Реализация класса многочлена над полем \(F[x]\)}
+
+\subsection{Шаблонное представление коэффициентов}
+
+Для реализации кольца многочленов естественно использовать шаблон по типу коэффициентов:
+\begin{verbatim}
+template<typename Field>
+class Polynomial;
+\end{verbatim}
+
+Предполагается, что тип \texttt{Field} сам реализует арифметику поля, то есть поддерживает сложение, вычитание, умножение, деление и сравнение. Благодаря этому один и тот же класс многочлена может использоваться как для рациональных коэффициентов, так и для элементов конечных полей.
+
+\subsection{Хранение и нормализация коэффициентов}
+
+Наиболее удобным является хранение коэффициентов в векторе:
+\begin{verbatim}
+std::vector<Field> coeffs_;
+\end{verbatim}
+
+Коэффициенты располагаются по возрастанию степени, то есть \texttt{coeffs\_[i]} соответствует коэффициенту при \(x^i\). После каждой операции необходимо выполнять нормализацию, удаляя хвостовые нули:
+\begin{verbatim}
+void normalize() {
+    while (!coeffs_.empty() && coeffs_.back() == Field::zero())
+        coeffs_.pop_back();
+}
+\end{verbatim}
+
+Это обеспечивает корректное определение степени и равенства многочленов.
+
+\subsection{Арифметические операции, степень и норма}
+
+Сложение и вычитание реализуются покоэффициентно, а умножение --- стандартной двойной суммой:
+\begin{verbatim}
+Polynomial operator+(const Polynomial& other) const;
+Polynomial operator-(const Polynomial& other) const;
+Polynomial operator*(const Polynomial& other) const;
+\end{verbatim}
+
+Степень многочлена удобно вычислять как индекс последнего ненулевого коэффициента. Для нулевого многочлена степень может трактоваться отдельно, например как специальное значение:
+\begin{verbatim}
+std::size_t degree() const {
+    return coeffs_.empty() ? 0 : coeffs_.size() - 1;
+}
+\end{verbatim}
+
+Функция нормы совпадает со степенью для ненулевого многочлена:
+\begin{verbatim}
+std::size_t norm(const Polynomial<Field>& p) {
+    return p.degree();
+}
+\end{verbatim}
+
+\subsection{Деление многочленов с остатком}
+
+Алгоритм деления реализуется по классической схеме. Пока степень текущего остатка не меньше степени делителя, вычисляется очередной коэффициент частного:
+\begin{verbatim}
+template<typename Field>
+DivisionResult<Polynomial<Field>>
+divide(Polynomial<Field> a, const Polynomial<Field>& b) {
+    Polynomial<Field> q = Polynomial<Field>::zero();
+    Polynomial<Field> r = a;
+
+    while (!r.is_zero() && r.degree() >= b.degree()) {
+        auto coeff = r.leading() / b.leading();
+        auto shift = r.degree() - b.degree();
+        auto term = Polynomial<Field>::monomial(coeff, shift);
+        q = q + term;
+        r = r - term * b;
+    }
+    return { q, r };
+}
+\end{verbatim}
+
+Эта реализация полностью отражает математическую теорию деления с остатком в кольце \(F[x]\).
+
+\par

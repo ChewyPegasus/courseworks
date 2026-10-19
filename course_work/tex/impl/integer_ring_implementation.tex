@@ -1,0 +1,63 @@
+\section{Реализация кольца целых чисел \(\mathbb{Z}\)}
+
+\subsection{Математическая модель и выбор представления}
+
+Наиболее простой реализацией кольца \(\mathbb{Z}\) является обёртка над встроенным целочисленным типом, например \texttt{long long}. Несмотря на простоту, введение отдельного класса полезно, поскольку позволяет унифицировать интерфейс, добавить статические методы \texttt{zero()} и \texttt{one()}, а также реализовать деление с остатком в той форме, которая требуется обобщённым алгоритмам.
+
+Возможная заготовка класса имеет следующий вид:
+\begin{verbatim}
+class Integer {
+public:
+    constexpr Integer(long long value = 0) : value_(value) {}
+
+    static constexpr Integer zero() { return Integer(0); }
+    static constexpr Integer one()  { return Integer(1); }
+
+private:
+    long long value_;
+};
+\end{verbatim}
+
+\subsection{Базовые операции и норма}
+
+Для класса \texttt{Integer} определяются операторы сложения, вычитания, умножения и сравнения:
+\begin{verbatim}
+constexpr Integer operator+(const Integer& other) const;
+constexpr Integer operator-(const Integer& other) const;
+constexpr Integer operator*(const Integer& other) const;
+constexpr bool operator==(const Integer& other) const = default;
+\end{verbatim}
+
+Норма реализуется как абсолютная величина:
+\begin{verbatim}
+constexpr std::size_t norm(const Integer& a) {
+    return (a.value() < 0) ? -a.value() : a.value();
+}
+\end{verbatim}
+
+Такое определение полностью соответствует математической модели кольца \(\mathbb{Z}\) как евклидова кольца с нормой \(N(a)=|a|\).
+
+\subsection{Деление с остатком и проверка концепта}
+
+Функция деления с остатком должна возвращать частное и остаток:
+\begin{verbatim}
+constexpr DivisionResult<Integer>
+divide(const Integer& a, const Integer& b) {
+    auto q = a.value() / b.value();
+    auto r = a.value() % b.value();
+    if (r < 0) {
+        if (b.value() > 0) { --q; r += b.value(); }
+        else               { ++q; r -= b.value(); }
+    }
+    return { Integer(q), Integer(r) };
+}
+\end{verbatim}
+
+Такая реализация обеспечивает выполнение условия \(0 \le r < |b|\). После определения всех необходимых операций можно выполнить статическую проверку соответствия концепту:
+\begin{verbatim}
+static_assert(EuclideanRing<Integer>);
+\end{verbatim}
+
+Это даёт возможность обнаруживать ошибки интерфейса уже на этапе компиляции.
+
+\par
