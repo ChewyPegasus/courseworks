@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/accumulator.hpp"
 #include "../core/concepts.hpp"
 #include "../core/format.hpp"
 #include "../rings/gcd.hpp"
@@ -144,7 +145,7 @@ public:
 
     Polynomial& operator+=(const Polynomial& g) { return add_scaled(g, algebra::one<R>(), M::one()); }
     Polynomial& operator-=(const Polynomial& g) { return add_scaled(g, -algebra::one<R>(), M::one()); }
-    Polynomial& operator*=(const Polynomial& g) { return *this = multiply_heap(*this, g); }
+    Polynomial& operator*=(const Polynomial& g) { return *this = multiply_chained(*this, g); }
     Polynomial& operator*=(const R& c) {
         if (algebra::is_zero(c)) { terms_.clear(); return *this; }
         for (auto& t : terms_) t.coefficient *= c;
@@ -154,7 +155,7 @@ public:
 
     friend Polynomial operator+(Polynomial a, const Polynomial& b) { return a += b; }
     friend Polynomial operator-(Polynomial a, const Polynomial& b) { return a -= b; }
-    friend Polynomial operator*(const Polynomial& a, const Polynomial& b) { return multiply_heap(a, b); }
+    friend Polynomial operator*(const Polynomial& a, const Polynomial& b) { return multiply_chained(a, b); }
     friend Polynomial operator*(Polynomial a, const R& c) { return a *= c; }
     friend Polynomial operator*(const R& c, Polynomial a) { return a *= c; }
 
@@ -180,7 +181,12 @@ public:
             const Polynomial copy = g;
             return add_scaled(copy, c, m);
         }
-        std::vector<Term> out;
+        // The output buffer is taken from a per-thread scratch vector and the old
+        // term storage becomes the next scratch buffer: in the division loop the
+        // same two allocations are reused instead of allocating on every step.
+        static thread_local std::vector<Term> scratch;
+        std::vector<Term> out = std::move(scratch);
+        out.clear();
         out.reserve(terms_.size() + g.terms_.size());
         auto i = terms_.begin();
         auto j = g.terms_.begin();
@@ -200,7 +206,9 @@ public:
             ++j;
         }
         while (i != terms_.end()) out.push_back(std::move(*i++));
-        terms_ = std::move(out);
+        terms_.swap(out);
+        out.clear();
+        scratch = std::move(out);
         return *this;
     }
 
@@ -211,6 +219,10 @@ public:
         terms_.pop_back();
         return t;
     }
+
+    // Appends a new leading term; precondition: t.monomial is greater than all
+    // monomials of *this and t.coefficient != 0.
+    void push_leading_term(Term t) { terms_.push_back(std::move(t)); }
 
     // ---- division helpers ------------------------------------------------------------------
 
@@ -329,16 +341,122 @@ public:
 
         std::vector<Term> out;  // descending
         out.reserve(na + nb);
+        Accumulator<R> acc;
         while (!heap.empty()) {
             Entry e = pop();
-            R c = ta(e.i).coefficient * tb(e.j).coefficient;
+            acc.reset();
+            acc.add_mul(ta(e.i).coefficient, tb(e.j).coefficient);
             advance(e);
             while (!heap.empty() && heap.front().monomial == e.monomial) {
                 Entry s = pop();
-                c += ta(s.i).coefficient * tb(s.j).coefficient;
+                acc.add_mul(ta(s.i).coefficient, tb(s.j).coefficient);
                 advance(s);
             }
+            R c = acc.value();
             if (!algebra::is_zero(c)) out.push_back({std::move(e.monomial), std::move(c)});
+        }
+        std::ranges::reverse(out);
+        return from_sorted_terms(std::move(out));
+    }
+
+    // (4) "Chained heap" (Monagan, Pearce, 2007): as (3), but a product whose
+    //     monomial equals one met on the insertion path is not inserted as a new
+    //     heap node: it is appended to the chain of that node. In the dense case
+    //     each monomial of the result collects many products, so the heap holds
+    //     far fewer nodes and one extraction yields a whole chain. Each stream
+    //     has at most one pending product, so chains are linked lists of stream
+    //     indices stored in one array. The coefficients of a chain are summed by
+    //     an Accumulator (delayed reduction).
+    static Polynomial multiply_chained(const Polynomial& f, const Polynomial& g) {
+        if (f.is_zero() || g.is_zero()) return Polynomial();
+        const Polynomial& a = f.size() <= g.size() ? f : g;  // fewer streams
+        const Polynomial& b = f.size() <= g.size() ? g : f;
+        const std::size_t na = a.terms_.size(), nb = b.terms_.size();
+        auto ta = [&](std::size_t k) -> const Term& { return a.terms_[na - 1 - k]; };
+        auto tb = [&](std::size_t k) -> const Term& { return b.terms_[nb - 1 - k]; };
+
+        constexpr std::size_t none = static_cast<std::size_t>(-1);
+        std::vector<std::size_t> pos(na, 0);     // current position of stream i in b
+        std::vector<std::size_t> next(na, none); // chain links
+        struct Node {
+            M monomial;
+            std::size_t head;  // first stream of the chain
+        };
+        std::vector<Node> heap;
+        heap.reserve(na);
+
+        // insert the current product of stream i: walk up the insertion path;
+        // an equal monomial on the path absorbs the product into its chain
+        auto insert = [&](std::size_t i) {
+            M m = ta(i).monomial * tb(pos[i]).monomial;
+            std::size_t target = heap.size();
+            while (target > 0) {
+                const std::size_t parent = (target - 1) / 2;
+                const auto c = O{}(heap[parent].monomial, m);
+                if (c == 0) {
+                    next[i] = heap[parent].head;
+                    heap[parent].head = i;
+                    return;
+                }
+                if (c > 0) break;
+                target = parent;
+            }
+            next[i] = none;
+            heap.emplace_back();
+            for (std::size_t k = heap.size() - 1; k > target; k = (k - 1) / 2) heap[k] = std::move(heap[(k - 1) / 2]);
+            heap[target] = Node{std::move(m), i};
+        };
+        // remove the root (sift the last node down from the root)
+        auto pop_root = [&]() {
+            Node top = std::move(heap.front());
+            if (heap.size() == 1) {
+                heap.pop_back();
+                return top;
+            }
+            Node last = std::move(heap.back());
+            heap.pop_back();
+            {
+                std::size_t k = 0;
+                const std::size_t n = heap.size();
+                while (true) {
+                    std::size_t child = 2 * k + 1;
+                    if (child >= n) break;
+                    if (child + 1 < n && O{}(heap[child + 1].monomial, heap[child].monomial) > 0) ++child;
+                    if (O{}(heap[child].monomial, last.monomial) <= 0) break;
+                    heap[k] = std::move(heap[child]);
+                    k = child;
+                }
+                heap[k] = std::move(last);
+            }
+            return top;
+        };
+
+        insert(0);
+        std::vector<Term> out;  // descending
+        out.reserve(na + nb);
+        std::vector<std::size_t> done;  // streams whose current product was consumed
+        Accumulator<R> acc;
+        while (!heap.empty()) {
+            Node top = pop_root();
+            acc.reset();
+            done.clear();
+            auto consume = [&](std::size_t s) {
+                for (; s != none; s = next[s]) {
+                    acc.add_mul(ta(s).coefficient, tb(pos[s]).coefficient);
+                    done.push_back(s);
+                }
+            };
+            consume(top.head);
+            // equal monomials that were not on a common insertion path
+            while (!heap.empty() && heap.front().monomial == top.monomial) consume(pop_root().head);
+            // advance the consumed streams (their next products are strictly smaller)
+            for (std::size_t s : done) {
+                const bool was_head = pos[s] == 0;
+                if (++pos[s] < nb) insert(s);
+                if (was_head && s + 1 < na) insert(s + 1);
+            }
+            R c = acc.value();
+            if (!algebra::is_zero(c)) out.push_back({std::move(top.monomial), std::move(c)});
         }
         std::ranges::reverse(out);
         return from_sorted_terms(std::move(out));

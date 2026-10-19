@@ -59,6 +59,7 @@ concept PolynomialType =
         { p.mul_term(c, m) } -> std::same_as<P>;           // p * c x^m
         { q.add_scaled(p, c, m) } -> std::same_as<P&>;     // q += c x^m p
         { q.pop_leading_term() } -> std::same_as<typename P::Term>;
+        q.push_leading_term(std::move(terms.front()));      // precondition: a new largest monomial
         { P::from_sorted_terms(std::move(terms)) } -> std::same_as<P>;
     };
 

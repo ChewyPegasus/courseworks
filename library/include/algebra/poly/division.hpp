@@ -16,9 +16,11 @@
 #include <cstddef>
 #include <initializer_list>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "concepts.hpp"
+#include "geobucket.hpp"
 
 namespace algebra {
 
@@ -46,37 +48,70 @@ std::size_t find_divisor(std::span<const P> divisors, const typename P::monomial
 
 } // namespace detail
 
+namespace detail {
+
+// The dividend p stored as one sorted array: every step is a merge with p.
 template<PolynomialOverField P>
-MultivariateDivision<P> divide(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
+class MergingDividend {
+public:
     using Term = typename P::Term;
-    const std::size_t s = divisors.size();
-    std::vector<std::vector<Term>> q(s);  // quotient terms, produced in descending order
-    std::vector<Term> r;                  // remainder terms, produced in descending order
-    P p = f;
-    while (!p.is_zero()) {
-        const Term& lt = p.leading_term();
-        const std::size_t i = detail::find_divisor(divisors, lt.monomial);
-        if (i < s) {
+    explicit MergingDividend(P p) : p_(std::move(p)) {}
+    const Term* leading_term() { return p_.is_zero() ? nullptr : &p_.leading_term(); }
+    void add_scaled(const P& g, const typename P::coefficient_type& c, const typename P::monomial_type& m) {
+        p_.add_scaled(g, c, m);
+    }
+    Term pop_leading_term() { return p_.pop_leading_term(); }
+    P to_polynomial() && { return std::move(p_); }
+
+private:
+    P p_;
+};
+
+// The division algorithm over any storage of the dividend (MergingDividend or
+// Geobucket). Quotients are collected only when `quotients` is not null.
+template<typename Dividend, PolynomialOverField P>
+P division_loop(Dividend p, std::span<const P> divisors, std::vector<std::vector<typename P::Term>>* quotients,
+                ReductionStats* stats) {
+    using Term = typename P::Term;
+    std::vector<Term> r;  // remainder terms, produced in descending order
+    while (const Term* lt = p.leading_term()) {
+        const std::size_t i = find_divisor(divisors, lt->monomial);
+        if (i < divisors.size()) {
             const Term& ltf = divisors[i].leading_term();
-            auto c = lt.coefficient / ltf.coefficient;
-            auto m = lt.monomial / ltf.monomial;
-            p.add_scaled(divisors[i], -c, m);  // p := p - (LT(p)/LT(f_i)) f_i
-            q[i].push_back({std::move(m), std::move(c)});
+            auto c = lt->coefficient / ltf.coefficient;
+            auto m = lt->monomial / ltf.monomial;   // lt is invalidated by the update below
+            p.add_scaled(divisors[i], -c, m);       // p := p - (LT(p)/LT(f_i)) f_i
+            if (quotients) (*quotients)[i].push_back({std::move(m), std::move(c)});
             if (stats) ++stats->reduction_steps;
         } else {
-            r.push_back(p.pop_leading_term());  // r := r + LT(p), p := p - LT(p)
+            r.push_back(p.pop_leading_term());      // r := r + LT(p), p := p - LT(p)
             if (stats) ++stats->remainder_terms;
         }
     }
+    std::ranges::reverse(r);
+    return P::from_sorted_terms(std::move(r));
+}
+
+template<PolynomialOverField P>
+MultivariateDivision<P> collect(std::vector<std::vector<typename P::Term>>& q, P remainder) {
     MultivariateDivision<P> result;
-    result.quotients.reserve(s);
+    result.quotients.reserve(q.size());
     for (auto& qi : q) {
         std::ranges::reverse(qi);
         result.quotients.push_back(P::from_sorted_terms(std::move(qi)));
     }
-    std::ranges::reverse(r);
-    result.remainder = P::from_sorted_terms(std::move(r));
+    result.remainder = std::move(remainder);
     return result;
+}
+
+} // namespace detail
+
+// Division with quotients; the dividend is kept in a geobucket.
+template<PolynomialOverField P>
+MultivariateDivision<P> divide(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
+    std::vector<std::vector<typename P::Term>> q(divisors.size());
+    P r = detail::division_loop(Geobucket<P>(f), divisors, &q, stats);
+    return detail::collect(q, std::move(r));
 }
 
 template<PolynomialOverField P>
@@ -88,23 +123,7 @@ MultivariateDivision<P> divide(const P& f, std::initializer_list<P> divisors) {
 // the same algorithm without bookkeeping of quotients.
 template<PolynomialOverField P>
 P reduce(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
-    using Term = typename P::Term;
-    std::vector<Term> r;
-    P p = f;
-    while (!p.is_zero()) {
-        const Term& lt = p.leading_term();
-        const std::size_t i = detail::find_divisor(divisors, lt.monomial);
-        if (i < divisors.size()) {
-            const Term& ltg = divisors[i].leading_term();
-            p.add_scaled(divisors[i], -(lt.coefficient / ltg.coefficient), lt.monomial / ltg.monomial);
-            if (stats) ++stats->reduction_steps;
-        } else {
-            r.push_back(p.pop_leading_term());
-            if (stats) ++stats->remainder_terms;
-        }
-    }
-    std::ranges::reverse(r);
-    return P::from_sorted_terms(std::move(r));
+    return detail::division_loop(Geobucket<P>(f), divisors, nullptr, stats);
 }
 
 template<PolynomialOverField P>
@@ -112,21 +131,36 @@ P reduce(const P& f, std::initializer_list<P> divisors) {
     return reduce(f, std::span<const P>(divisors.begin(), divisors.size()));
 }
 
+// The same algorithms with the dividend kept as one sorted array (every step
+// is a merge with the whole dividend); kept for comparison.
+template<PolynomialOverField P>
+MultivariateDivision<P> divide_merging(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
+    std::vector<std::vector<typename P::Term>> q(divisors.size());
+    P r = detail::division_loop(detail::MergingDividend<P>(f), divisors, &q, stats);
+    return detail::collect(q, std::move(r));
+}
+
+template<PolynomialOverField P>
+P reduce_merging(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
+    return detail::division_loop(detail::MergingDividend<P>(f), divisors, nullptr, stats);
+}
+
 // Top reduction: cancel leading terms while possible, stop at the first
 // leading term that is not divisible by any LT(f_i). The result is zero or
 // has a leading term irreducible modulo F (enough for Buchberger's criterion).
 template<PolynomialOverField P>
 P top_reduce(const P& f, std::span<const P> divisors, ReductionStats* stats = nullptr) {
-    P p = f;
-    while (!p.is_zero()) {
-        const auto& lt = p.leading_term();
-        const std::size_t i = detail::find_divisor(divisors, lt.monomial);
+    Geobucket<P> p(f);
+    while (const auto* lt = p.leading_term()) {
+        const std::size_t i = detail::find_divisor(divisors, lt->monomial);
         if (i == divisors.size()) break;
         const auto& ltg = divisors[i].leading_term();
-        p.add_scaled(divisors[i], -(lt.coefficient / ltg.coefficient), lt.monomial / ltg.monomial);
+        auto c = lt->coefficient / ltg.coefficient;
+        auto m = lt->monomial / ltg.monomial;
+        p.add_scaled(divisors[i], -c, m);
         if (stats) ++stats->reduction_steps;
     }
-    return p;
+    return std::move(p).to_polynomial();
 }
 
 } // namespace algebra

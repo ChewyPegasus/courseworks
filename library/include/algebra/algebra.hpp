@@ -19,6 +19,7 @@
 
 #include "poly/concepts.hpp"
 #include "poly/division.hpp"
+#include "poly/geobucket.hpp"
 #include "poly/monomial.hpp"
 #include "poly/operations.hpp"
 #include "poly/order.hpp"

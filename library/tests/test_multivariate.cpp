@@ -52,6 +52,17 @@ TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Ra
         CHECK(h == P::multiply_sort(f, g));
         CHECK(h == P::multiply_merge(f, g));
         CHECK(h == P::multiply_heap(g, f));
+        CHECK(h == P::multiply_chained(f, g));
+        CHECK(h == P::multiply_chained(g, f));
+    }
+    // dense case, where chains actually form: (1 + x + y + z)^k
+    P s = P::one() + P::variable(0) + P::variable(1) + P::variable(2);
+    P d = s;
+    for (int k = 2; k <= 6; ++k) {
+        P next = P::multiply_chained(d, s);
+        CHECK(next == P::multiply_sort(d, s));
+        CHECK(P::multiply_chained(d, d) == P::multiply_merge(d, d));
+        d = next;
     }
 }
 
@@ -108,6 +119,42 @@ TEST_CASE_TEMPLATE("division identity on random input", P, Polynomial<GFp<101>, 
             for (const auto& g : F)
                 if (!g.is_zero()) CHECK_FALSE(g.leading_monomial().divides(t.monomial));
         CHECK(reduce(f, std::span<const P>(F)) == r);
+        // geobucket and merging dividends perform exactly the same division
+        auto merged = divide_merging(f, std::span<const P>(F));
+        CHECK(merged.remainder == r);
+        CHECK(merged.quotients == qs);
+        CHECK(reduce_merging(f, std::span<const P>(F)) == r);
+    }
+}
+
+TEST_CASE("geobucket equals the plain sum, with cancellations") {
+    using P = Polynomial<GFp<101>, GRevLex, PackedMonomial<3, GRevLex, 12>>;
+    using M = P::monomial_type;
+    std::mt19937_64 rng(15);
+    std::uniform_int_distribution<int> pick(0, 9);
+    for (int it = 0; it < 30; ++it) {
+        P start = random_polynomial<P>(rng, 3, 300, 10);
+        Geobucket<P> gb(start);
+        P plain = start;
+        std::vector<P> pieces;
+        for (int k = 0; k < 10; ++k) pieces.push_back(random_polynomial<P>(rng, 3, 2 + 40 * k, 8));
+        for (int step = 0; step < 200; ++step) {
+            const P& g = pieces[static_cast<std::size_t>(pick(rng))];
+            GFp<101> c(pick(rng) - 5);
+            M m = M::variable(static_cast<std::size_t>(pick(rng) % 3), static_cast<exponent_t>(pick(rng) % 3));
+            gb.add_scaled(g, c, m);
+            plain.add_scaled(g, c, m);
+            if (step % 7 == 0 && !plain.is_zero()) {  // cancel the current leading term
+                const auto* lt = gb.leading_term();
+                REQUIRE(lt != nullptr);
+                CHECK(lt->monomial == plain.leading_monomial());
+                CHECK(lt->coefficient == plain.leading_coefficient());
+                P t = P::term(lt->coefficient, lt->monomial);
+                gb.add_scaled(t, GFp<101>(-1), M::one());
+                plain -= t;
+            }
+        }
+        CHECK(std::move(gb).to_polynomial() == plain);
     }
 }
 
