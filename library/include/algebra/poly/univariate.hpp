@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/accumulator.hpp"
 #include "../core/concepts.hpp"
 #include "../core/format.hpp"
 #include "../rings/gcd.hpp"
@@ -281,16 +282,33 @@ private:
 
 // ---- multiplication algorithms ------------------------------------------------
 
+namespace detail {
+
+// Convolution r[k] = sum_{i+j=k} a[i] b[j] computed coefficient by coefficient,
+// so that every r[k] is one sum of products formed by an Accumulator (delayed
+// modular reduction for Zmod, 128-bit sums for small Integers).
+template<CommutativeRing R>
+std::vector<R> convolution(const R* a, std::size_t n, const R* b, std::size_t m) {
+    std::vector<R> r;
+    r.reserve(n + m - 1);
+    Accumulator<R> acc;
+    for (std::size_t k = 0; k + 1 < n + m; ++k) {
+        acc.reset();
+        const std::size_t lo = k + 1 > m ? k + 1 - m : 0;
+        const std::size_t hi = k < n - 1 ? k : n - 1;
+        for (std::size_t i = lo; i <= hi; ++i) acc.add_mul(a[i], b[k - i]);
+        r.push_back(acc.value());
+    }
+    return r;
+}
+
+} // namespace detail
+
 // Classical O(n*m) multiplication.
 template<CommutativeRing R>
 std::vector<R> mul_schoolbook(const std::vector<R>& a, const std::vector<R>& b) {
     if (a.empty() || b.empty()) return {};
-    std::vector<R> r(a.size() + b.size() - 1, zero<R>());
-    for (std::size_t i = 0; i < a.size(); ++i) {
-        if (is_zero(a[i])) continue;
-        for (std::size_t j = 0; j < b.size(); ++j) r[i + j] += a[i] * b[j];
-    }
-    return r;
+    return detail::convolution(a.data(), a.size(), b.data(), b.size());
 }
 
 namespace detail {
@@ -299,12 +317,7 @@ namespace detail {
 // T(n) = 3T(n/2) + O(n) = O(n^log2(3)) = O(n^1.585).
 template<CommutativeRing R>
 std::vector<R> karatsuba_equal(const R* a, const R* b, std::size_t n, std::size_t threshold) {
-    if (n <= threshold) {
-        std::vector<R> r(2 * n - 1, zero<R>());
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t j = 0; j < n; ++j) r[i + j] += a[i] * b[j];
-        return r;
-    }
+    if (n <= threshold) return convolution(a, n, b, n);
     const std::size_t k = n / 2, h = n - k;  // low part k, high part h >= k
     std::vector<R> z0 = karatsuba_equal(a, b, k, threshold);
     std::vector<R> z2 = karatsuba_equal(a + k, b + k, h, threshold);

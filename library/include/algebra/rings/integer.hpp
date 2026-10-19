@@ -33,6 +33,7 @@
 
 #include <boost/multiprecision/cpp_int.hpp>
 
+#include "../core/accumulator.hpp"
 #include "../core/concepts.hpp"
 #include "../core/traits.hpp"
 #include "fraction.hpp"
@@ -251,6 +252,57 @@ struct algebra_traits<Integer> {
     static Integer unit_part(const Integer& a) { return a.sign() < 0 ? Integer(-1) : Integer(1); }
     static Integer exact_div(const Integer& a, const Integer& b) { return a / b; }
     static bool is_negative(const Integer& a) { return a.sign() < 0; }
+};
+
+// Sums of products of small integers are accumulated in a 128-bit machine
+// integer (a product of two int64 values always fits); only big operands or a
+// 128-bit overflow fall back to the arbitrary precision sum.
+template<>
+class Accumulator<Integer> {
+public:
+    void reset() { acc_ = 0; big_ = Integer(); }
+    void add_mul(const Integer& a, const Integer& b) {
+        if (a.is_small() && b.is_small()) {
+            add_small(static_cast<__int128>(a.small_value()) * b.small_value());
+            return;
+        }
+        big_ += a * b;
+    }
+    void add(const Integer& a) {
+        if (a.is_small()) add_small(a.small_value());
+        else big_ += a;
+    }
+    Integer value() const {
+        Accumulator copy = *this;
+        copy.spill();
+        return copy.big_;
+    }
+
+private:
+    __int128 acc_ = 0;
+    Integer big_;
+
+    void add_small(__int128 p) {
+        __int128 s;  // the builtin stores the wrapped value on overflow, so use a temporary
+        if (!__builtin_add_overflow(acc_, p, &s)) {
+            acc_ = s;
+            return;
+        }
+        spill();
+        acc_ = p;
+    }
+
+    void spill() {
+        if (acc_ == 0) return;
+        const bool negative = acc_ < 0;
+        unsigned __int128 m = negative ? static_cast<unsigned __int128>(0) - static_cast<unsigned __int128>(acc_)
+                                       : static_cast<unsigned __int128>(acc_);
+        BigInt v = BigInt(static_cast<std::uint64_t>(m >> 64));
+        v <<= 64;
+        v += BigInt(static_cast<std::uint64_t>(m));
+        big_ += Integer(negative ? BigInt(-v) : v);
+        acc_ = 0;
+    }
 };
 
 // ---- the plain Boost types (baseline for benchmarks) ---------------------------------

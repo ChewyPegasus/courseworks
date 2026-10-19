@@ -22,6 +22,7 @@
 #include "poly/monomial.hpp"
 #include "poly/operations.hpp"
 #include "poly/order.hpp"
+#include "poly/packed_monomial.hpp"
 #include "poly/polynomial.hpp"
 #include "poly/ring.hpp"
 #include "poly/s_polynomial.hpp"

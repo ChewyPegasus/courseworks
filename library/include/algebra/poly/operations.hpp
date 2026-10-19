@@ -46,7 +46,7 @@ Polynomial<R, O, M> substitute(const Polynomial<R, O, M>& f, std::size_t var, co
     P result;
     std::vector<exponent_t> e;
     for (const auto& t : f.terms()) {
-        e.assign(t.monomial.exponents().begin(), t.monomial.exponents().end());
+        { const auto ex = t.monomial.exponents(); e.assign(ex.begin(), ex.end()); }
         exponent_t k = var < e.size() ? e[var] : 0;
         if (var < e.size()) e[var] = 0;
         result += P(t.coefficient, M::from_exponents(e)) * power(g, k);
@@ -63,7 +63,7 @@ Polynomial<R, O, M> derivative(const Polynomial<R, O, M>& f, std::size_t var) {
     for (const auto& t : f.terms()) {
         exponent_t k = t.monomial[var];
         if (k == 0) continue;
-        e.assign(t.monomial.exponents().begin(), t.monomial.exponents().end());
+        { const auto ex = t.monomial.exponents(); e.assign(ex.begin(), ex.end()); }
         e[var] -= 1;
         terms.push_back({M::from_exponents(e), t.coefficient * from_int<R>(k)});
     }
@@ -89,7 +89,7 @@ Polynomial<R, O, M> homogenize(const Polynomial<R, O, M>& f, std::size_t var) {
     std::vector<exponent_t> e;
     for (const auto& t : f.terms()) {
         if (t.monomial[var] != 0) throw std::invalid_argument("homogenize: variable is in use");
-        e.assign(t.monomial.exponents().begin(), t.monomial.exponents().end());
+        { const auto ex = t.monomial.exponents(); e.assign(ex.begin(), ex.end()); }
         if (e.size() <= var) e.resize(var + 1, 0);
         e[var] = static_cast<exponent_t>(d - t.monomial.degree());
         terms.push_back({M::from_exponents(e), t.coefficient});
@@ -105,7 +105,7 @@ UPoly<Polynomial<R, O, M>> to_univariate(const Polynomial<R, O, M>& f, std::size
     std::vector<P> coeffs(static_cast<std::size_t>(f.degree(var)) + 1);
     std::vector<exponent_t> e;
     for (const auto& t : f.terms()) {
-        e.assign(t.monomial.exponents().begin(), t.monomial.exponents().end());
+        { const auto ex = t.monomial.exponents(); e.assign(ex.begin(), ex.end()); }
         exponent_t k = var < e.size() ? e[var] : 0;
         if (var < e.size()) e[var] = 0;
         coeffs[k] += P(t.coefficient, M::from_exponents(e));

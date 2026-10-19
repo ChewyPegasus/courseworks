@@ -14,6 +14,7 @@
 #include <type_traits>
 #include <vector>
 
+#include "../core/accumulator.hpp"
 #include "../core/concepts.hpp"
 #include "../core/traits.hpp"
 
@@ -132,6 +133,30 @@ private:
 template<std::uint64_t P>
     requires (is_prime_constant(P))
 using GFp = Zmod<P>;
+
+// Delayed reduction: products of residues are below N^2 < 2^64, so the exact
+// sum is kept as lo + 2^64 * carries and reduced modulo N only once.
+template<std::uint64_t N>
+class Accumulator<Zmod<N>> {
+public:
+    void reset() { lo_ = 0; carries_ = 0; }
+    void add_mul(const Zmod<N>& a, const Zmod<N>& b) { add_raw(a.value() * b.value()); }
+    void add(const Zmod<N>& a) { add_raw(a.value()); }
+    Zmod<N> value() const {
+        // 2^64 mod N; (carries mod N) * (2^64 mod N) < N^2 < 2^64
+        constexpr std::uint64_t two64 = (~std::uint64_t(0) % N + 1) % N;
+        return Zmod<N>::from_raw(((carries_ % N) * two64 % N + lo_ % N) % N);
+    }
+
+private:
+    std::uint64_t lo_ = 0;
+    std::uint64_t carries_ = 0;
+
+    void add_raw(std::uint64_t p) {
+        lo_ += p;
+        carries_ += (lo_ < p);
+    }
+};
 
 static_assert(Field<GFp<7>>);
 static_assert(CommutativeRing<Zmod<6>> && !IntegralDomain<Zmod<6>>);

@@ -115,6 +115,36 @@ TEST_CASE("random arithmetic agrees with BigInt") {
     }
 }
 
+TEST_CASE("accumulators agree with plain sums of products") {
+    // Zmod: many products close to N^2 force carries out of 64 bits
+    using F = Zmod<4294967291ULL>;  // largest prime below 2^32
+    Accumulator<F> af;
+    F plain = F::zero();
+    for (int i = 0; i < 100000; ++i) {
+        F a = F(-1 - i), b = F(-7 - 3 * i);
+        af.add_mul(a, b);
+        plain += a * b;
+    }
+    CHECK(af.value() == plain);
+
+    // Integer: 128-bit overflow and big operands
+    Accumulator<Integer> ai;
+    Integer sum = 0;
+    for (int i = 0; i < 1000; ++i) {
+        Integer a = kMax - i, b = (i % 2 ? kMin : kMax) + i;
+        ai.add_mul(a, b);
+        sum += a * b;
+    }
+    Integer huge("123456789012345678901234567890");
+    ai.add_mul(huge, huge);
+    sum += huge * huge;
+    ai.add(Integer(-5));
+    sum += -5;
+    CHECK(ai.value() == sum);
+    ai.reset();
+    CHECK(ai.value() == 0);
+}
+
 TEST_CASE("Rational = Fraction<Integer> agrees with BigRational") {
     std::mt19937_64 rng(42);
     std::uniform_int_distribution<long long> num(-50, 50), den(1, 30);

@@ -41,7 +41,9 @@ TEST_CASE_TEMPLATE("ring axioms on random polynomials", R, Rational, Integer, GF
 }
 
 TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Rational>, Polynomial<GFp<101>, Lex>,
-                   Polynomial<Integer, GrLex, StaticMonomial<4>>, Polynomial<GFp<2>, GRevLex, StaticMonomial<3>>) {
+                   Polynomial<Integer, GrLex, StaticMonomial<4>>, Polynomial<GFp<2>, GRevLex, StaticMonomial<3>>,
+                   Polynomial<GFp<101>, GRevLex, PackedMonomial<3, GRevLex, 12>>,
+                   Polynomial<Rational, Lex, PackedMonomial<3, Lex, 16>>) {
     std::mt19937_64 rng(12);
     for (int it = 0; it < 30; ++it) {
         P f = random_polynomial<P>(rng, 3, 1 + it, 6);
@@ -85,8 +87,10 @@ TEST_CASE("division algorithm: examples of Cox, Little, O'Shea (ch. 2, par. 3)")
     CHECK(d5.remainder.is_zero());
 }
 
-TEST_CASE_TEMPLATE("division identity on random input", O, Lex, GrLex, GRevLex) {
-    using P = Polynomial<GFp<101>, O>;
+TEST_CASE_TEMPLATE("division identity on random input", P, Polynomial<GFp<101>, Lex>, Polynomial<GFp<101>, GrLex>,
+                   Polynomial<GFp<101>, GRevLex>, Polynomial<GFp<101>, GRevLex, PackedMonomial<3, GRevLex, 12>>,
+                   Polynomial<GFp<101>, Lex, PackedMonomial<3, Lex, 12>>) {
+    using O = typename P::order_type;
     std::mt19937_64 rng(13);
     for (int it = 0; it < 40; ++it) {
         P f = random_polynomial<P>(rng, 3, 25, 8);

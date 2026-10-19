@@ -76,6 +76,55 @@ TEST_CASE("block order eliminates the first block") {
     CHECK(greater<E>(M{2, 0, 1}, M{2, 1}) == greater<GRevLex>(M{0, 0, 1}, M{0, 1}));
 }
 
+TEST_CASE_TEMPLATE("packed monomials agree with DynMonomial", P, PackedMonomial<4, Lex, 8>,
+                   PackedMonomial<4, GrLex, 12>, PackedMonomial<4, GRevLex, 12>, PackedMonomial<4, GRevLex, 16>,
+                   PackedMonomial<7, GRevLex, 16>, PackedMonomial<5, EliminationOrder<2>, 10>) {
+    using O = typename P::packed_order;
+    std::mt19937_64 rng(8);
+    std::uniform_int_distribution<exponent_t> e(0, 9);
+    const std::size_t n = P::nvars;
+    auto rnd = [&] {
+        std::vector<exponent_t> v(n);
+        for (auto& x : v) x = e(rng);
+        return v;
+    };
+    for (int it = 0; it < 2000; ++it) {
+        auto va = rnd(), vb = rnd();
+        M a(va), b(vb);
+        P pa = P::from_exponents(va), pb = P::from_exponents(vb);
+        CHECK(pa.degree() == a.degree());
+        for (std::size_t i = 0; i < n; ++i) CHECK(pa[i] == a[i]);
+        CHECK(O{}(pa, pb) == O{}(a, b));                  // native fast path or generic path
+        CHECK(Lex{}(pa, pb) == Lex{}(a, b));              // any order works with any layout
+        CHECK(GRevLex{}(pa, pb) == GRevLex{}(a, b));
+        CHECK((pa == pb) == (a == b));
+        const M ab = a * b;
+        CHECK(P::from_exponents(ab.exponents()) == pa * pb);
+        CHECK(pa.divides(pb) == a.divides(b));
+        CHECK((pa * pb).divides(pa * pb * pa));
+        if (a.divides(b)) CHECK((pb / pa)[0] == (b / a)[0]);
+        CHECK((pb * pa / pa) == pb);
+        auto l = lcm(a, b), g = gcd(a, b);
+        for (std::size_t i = 0; i < n; ++i) {
+            CHECK(lcm(pa, pb)[i] == l[i]);
+            CHECK(gcd(pa, pb)[i] == g[i]);
+        }
+        CHECK(lcm(pa, pb).degree() == l.degree());
+    }
+}
+
+TEST_CASE("packed monomials detect exponent overflow") {
+    using P = PackedMonomial<3, GRevLex, 8>;  // 7 usable bits: exponents and degree up to 127
+    CHECK(P::max_exponent == 127);
+    P a = P::variable(0, 100);
+    CHECK_THROWS_AS(a * a, std::overflow_error);           // degree 200 > 127
+    CHECK_THROWS_AS(P::variable(1, 128), std::overflow_error);
+    P b = P::variable(0, 60) * P::variable(1, 60);
+    CHECK(b.degree() == 120);
+    CHECK_NOTHROW(b * P::variable(2, 7));
+    CHECK_THROWS_AS(b * P::variable(2, 8), std::overflow_error);
+}
+
 TEST_CASE_TEMPLATE("monomial orders are total, multiplicative and refine divisibility", O, Lex, GrLex, GRevLex,
                    EliminationOrder<2>, BlockOrder<1, Lex, GrLex>) {
     std::mt19937_64 rng(7);

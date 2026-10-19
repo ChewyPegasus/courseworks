@@ -27,6 +27,12 @@ concept MonomialOrder = MonomialType<M> && requires(const M a, const M b, std::s
     { O::name } -> std::convertible_to<std::string_view>;
 };
 
+// A monomial representation whose memory layout is ordered for O (packed
+// monomials): comparison in O is a comparison of machine words.
+template<typename M, typename O>
+concept PackedFor = requires { typename M::packed_order; } && std::same_as<typename M::packed_order, O> &&
+    requires(const M a, const M b) { { a.compare_packed(b) } -> std::same_as<std::strong_ordering>; };
+
 namespace detail {
 
 template<MonomialType M>
@@ -57,7 +63,8 @@ struct Lex {
 
     template<MonomialType M>
     static constexpr std::strong_ordering operator()(const M& a, const M& b) {
-        return compare(a, b, 0, detail::common_size(a, b));
+        if constexpr (PackedFor<M, Lex>) return a.compare_packed(b);
+        else return compare(a, b, 0, detail::common_size(a, b));
     }
 };
 
@@ -73,7 +80,8 @@ struct GrLex {
 
     template<MonomialType M>
     static constexpr std::strong_ordering operator()(const M& a, const M& b) {
-        return compare(a, b, 0, detail::common_size(a, b));
+        if constexpr (PackedFor<M, GrLex>) return a.compare_packed(b);
+        else return compare(a, b, 0, detail::common_size(a, b));
     }
 };
 
@@ -92,7 +100,8 @@ struct GRevLex {
 
     template<MonomialType M>
     static constexpr std::strong_ordering operator()(const M& a, const M& b) {
-        return compare(a, b, 0, detail::common_size(a, b));
+        if constexpr (PackedFor<M, GRevLex>) return a.compare_packed(b);
+        else return compare(a, b, 0, detail::common_size(a, b));
     }
 };
 
