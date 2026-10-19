@@ -62,7 +62,7 @@ UPoly<F> powmod(UPoly<F> base, Integer e, const UPoly<F>& m) {
     UPoly<F> result = UPoly<F>::one().divmod(m).remainder;
     base = base.divmod(m).remainder;
     while (e > 0) {
-        if (boost::multiprecision::bit_test(e, 0)) result = mulmod(result, base, m);
+        if (e.bit_test(0)) result = mulmod(result, base, m);
         e >>= 1;
         if (e > 0) base = mulmod(base, base, m);
     }
@@ -161,7 +161,7 @@ void equal_degree_factorization(const UPoly<GFp<P>>& f, std::size_t d, std::mt19
         out.push_back(f);
         return;
     }
-    const Integer q = boost::multiprecision::pow(Integer(P), static_cast<unsigned>(d));
+    const Integer q = pow(Integer(P), static_cast<unsigned>(d));
     while (true) {
         Poly a = detail::random_poly<P>(static_cast<std::size_t>(f.degree()), rng);
         if (a.degree() <= 0) continue;
@@ -222,11 +222,11 @@ bool is_irreducible(const UPoly<GFp<P>>& f) {
     const Poly g = f.monic();
     const Poly x = Poly::x();
     for (std::uint64_t q : detail::prime_divisors(static_cast<std::uint64_t>(n))) {
-        Integer e = boost::multiprecision::pow(Integer(P), static_cast<unsigned>(static_cast<std::uint64_t>(n) / q));
+        Integer e = pow(Integer(P), static_cast<unsigned>(static_cast<std::uint64_t>(n) / q));
         Poly h = powmod(x, e, g);
         if (gcd(g, h - x).degree() > 0) return false;
     }
-    Integer e = boost::multiprecision::pow(Integer(P), static_cast<unsigned>(n));
+    Integer e = pow(Integer(P), static_cast<unsigned>(n));
     return powmod(x, e, g) == x.divmod(g).remainder;
 }
 

@@ -62,7 +62,7 @@ TEST_CASE("primality and factorization in Z") {
     Integer prod = fn.unit;
     for (auto& [p, k] : fn.factors) {
         CHECK(is_prime(p));
-        prod *= boost::multiprecision::pow(p, static_cast<unsigned>(k));
+        prod *= pow(p, k);
     }
     CHECK(prod == n);
     CHECK(factorize(Integer(-12)).unit == -1);

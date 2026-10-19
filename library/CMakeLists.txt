@@ -47,6 +47,7 @@ algebra_executable(tests
     tests/main.cpp
     tests/test_groups.cpp
     tests/test_rings.cpp
+    tests/test_integer.cpp
     tests/test_univariate.cpp
     tests/test_monomials.cpp
     tests/test_multivariate.cpp

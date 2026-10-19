@@ -18,7 +18,7 @@ namespace algebra {
 namespace detail {
 
 inline Integer powmod(Integer base, Integer exp, const Integer& mod) {
-    return boost::multiprecision::powm(base, exp, mod);
+    return powm(base, exp, mod);
 }
 
 inline bool miller_rabin_round(const Integer& n, const Integer& d, unsigned s, const Integer& a) {
@@ -44,7 +44,7 @@ inline bool is_prime(const Integer& n) {
     }
     Integer d = n - 1;
     unsigned s = 0;
-    while (boost::multiprecision::bit_test(d, 0) == false) { d >>= 1; ++s; }
+    while (!d.bit_test(0)) { d >>= 1; ++s; }
     for (int a : small) {
         if (!detail::miller_rabin_round(n, d, s, Integer(a))) return false;
     }
@@ -62,7 +62,7 @@ inline Integer pollard_rho(const Integer& n) {
         while (d == 1) {
             x = f(x);
             y = f(f(y));
-            d = boost::multiprecision::gcd(boost::multiprecision::abs(x - y), n);
+            d = Integer::gcd_of(abs(x - y), n);
         }
         if (d != n) return d;
     }
@@ -85,7 +85,7 @@ inline Factorization<Integer> factorize(const Integer& n) {
         result.unit = 0;
         return result;
     }
-    Integer m = boost::multiprecision::abs(n);
+    Integer m = abs(n);
     std::map<Integer, std::size_t> primes;
     for (unsigned p = 2; p < 1000 && p * p <= m; p += (p == 2 ? 1 : 2)) {
         while (m % p == 0) { ++primes[Integer(p)]; m /= p; }
