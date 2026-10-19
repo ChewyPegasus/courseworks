@@ -5,31 +5,29 @@
 
 \subsection{Деление и редукция}
 
-Функция \code{divide(f, F)} реализует алгоритм деления раздела~1.5 и возвращает частные $q_1, \dots, q_s$ и остаток $r$. Частные и остаток накапливаются в векторах термов в порядке убывания (так они порождаются алгоритмом), а в конце разворачиваются и превращаются в многочлены без сортировки:
+Функция \code{divide(f, F)} реализует алгоритм деления раздела~1.5 и возвращает частные $q_1, \dots, q_s$ и остаток $r$. Сам алгоритм записан один раз как шаблон над способом хранения делимого: геобакетом (по умолчанию, раздел~\ref{sec:optimizations}) или одним упорядоченным массивом (\code{divide\_merging}). Частные и остаток накапливаются в векторах термов в порядке убывания (так они порождаются алгоритмом), а в конце разворачиваются и превращаются в многочлены без сортировки:
 \begin{lstlisting}
-template<PolynomialOverField P>
-MultivariateDivision<P> divide(const P& f, std::span<const P> divisors,
-                               ReductionStats* stats = nullptr) {
+template<typename Dividend, PolynomialOverField P>
+P division_loop(Dividend p, std::span<const P> divisors,
+                std::vector<std::vector<typename P::Term>>* quotients, ReductionStats* stats) {
     using Term = typename P::Term;
-    std::vector<std::vector<Term>> q(divisors.size());   // descending order
-    std::vector<Term> r;                                  // descending order
-    P p = f;
-    while (!p.is_zero()) {
-        const Term& lt = p.leading_term();
-        const std::size_t i = detail::find_divisor(divisors, lt.monomial);
-        if (i < divisors.size()) {                        // LT(f_i) divides LT(p)
+    std::vector<Term> r;                                   // descending order
+    while (const Term* lt = p.leading_term()) {
+        const std::size_t i = find_divisor(divisors, lt->monomial);
+        if (i < divisors.size()) {                         // LT(f_i) divides LT(p)
             const Term& ltf = divisors[i].leading_term();
-            auto c = lt.coefficient / ltf.coefficient;
-            auto m = lt.monomial / ltf.monomial;
-            p.add_scaled(divisors[i], -c, m);             // p := p - (LT(p)/LT(f_i)) f_i
-            q[i].push_back({std::move(m), std::move(c)});
+            auto c = lt->coefficient / ltf.coefficient;
+            auto m = lt->monomial / ltf.monomial;          // lt is invalidated below
+            p.add_scaled(divisors[i], -c, m);              // p := p - (LT(p)/LT(f_i)) f_i
+            if (quotients) (*quotients)[i].push_back({std::move(m), std::move(c)});
             if (stats) ++stats->reduction_steps;
         } else {
-            r.push_back(p.pop_leading_term());            // r := r + LT(p)
+            r.push_back(p.pop_leading_term());             // r := r + LT(p)
             if (stats) ++stats->remainder_terms;
         }
     }
-    // reverse q[i] and r, build polynomials with from_sorted_terms
+    std::ranges::reverse(r);
+    return P::from_sorted_terms(std::move(r));
 }
 \end{lstlisting}
 Функция \code{reduce(f, F)} выполняет тот же процесс без учёта частных и возвращает остаток --- нормальную форму $\overline{f}^F$ в обозначениях~[1]. Функция \code{top\_reduce(f, F)} останавливается, как только старший терм перестаёт делиться на $\LT(f_i)$; её результата достаточно, чтобы решить, равен ли нулю остаток, и она используется в алгоритмах, где нужна только эта информация. Необязательный параметр \code{ReductionStats} подсчитывает шаги редукции и термы остатка; эти счётчики использованы в экспериментах главы~4 и будут нужны при сравнении стратегий в алгоритме Бухбергера.
