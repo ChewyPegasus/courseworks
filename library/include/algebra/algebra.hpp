@@ -1,0 +1,29 @@
+#pragma once
+
+// Umbrella header of the unified generic algebra library.
+
+#include "core/concepts.hpp"
+#include "core/format.hpp"
+#include "core/results.hpp"
+#include "core/traits.hpp"
+
+#include "groups/adapters.hpp"
+#include "groups/group_algorithms.hpp"
+#include "groups/permutation.hpp"
+
+#include "rings/fraction.hpp"
+#include "rings/gcd.hpp"
+#include "rings/integer.hpp"
+#include "rings/integer_algorithms.hpp"
+#include "rings/modular.hpp"
+
+#include "poly/division.hpp"
+#include "poly/monomial.hpp"
+#include "poly/operations.hpp"
+#include "poly/order.hpp"
+#include "poly/polynomial.hpp"
+#include "poly/ring.hpp"
+#include "poly/univariate.hpp"
+#include "poly/univariate_algorithms.hpp"
+
+#include "validation/validators.hpp"

@@ -1,0 +1,164 @@
+// Tests of sparse multivariate polynomials.
+
+#include <doctest/doctest.h>
+
+#include <random>
+
+#include "algebra/algebra.hpp"
+#include "algebra/poly/random.hpp"
+
+using namespace algebra;
+
+TEST_SUITE("multivariate") {
+
+TEST_CASE("construction, leading term and access") {
+    PolynomialRing<Rational, Lex> R{"x", "y", "z"};
+    auto [x, y, z] = R.vars<3>();
+    auto f = 4 * x * y * y * z + 4 * z * z - 5 * x * x * x + 7 * x * x * z * z;
+    CHECK(f.size() == 4);
+    CHECK(f.leading_monomial() == DynMonomial{3});
+    CHECK(f.leading_coefficient() == -5);
+    CHECK(f.multidegree() == DynMonomial{3, 0, 0});
+    CHECK(f.total_degree() == 4);
+    CHECK(f.degree(2) == 2);
+    CHECK(f.nvars() == 3);
+    CHECK(f[2, 0, 2] == 7);       // C++23 multidimensional subscript
+    CHECK(f[1, 1, 1] == 0);
+    CHECK_THROWS(R.parse("0").value().leading_term());
+}
+
+TEST_CASE_TEMPLATE("ring axioms on random polynomials", R, Rational, Integer, GFp<7>) {
+    using P = Polynomial<R>;
+    std::mt19937_64 rng(11);
+    std::vector<P> sample;
+    for (int i = 0; i < 6; ++i) sample.push_back(random_polynomial<P>(rng, 3, 4, 3));
+    sample.push_back(P());
+    sample.push_back(P::one());
+    for (const auto& r : RingAxiomValidator(sample).validate_all()) {
+        INFO(r.axiom_name);
+        CHECK(r.passed);
+    }
+}
+
+TEST_CASE_TEMPLATE("the three multiplication algorithms agree", P, Polynomial<Rational>, Polynomial<GFp<101>, Lex>,
+                   Polynomial<Integer, GrLex, StaticMonomial<4>>, Polynomial<GFp<2>, GRevLex, StaticMonomial<3>>) {
+    std::mt19937_64 rng(12);
+    for (int it = 0; it < 30; ++it) {
+        P f = random_polynomial<P>(rng, 3, 1 + it, 6);
+        P g = random_polynomial<P>(rng, 3, 1 + 2 * it % 17, 6);
+        P h = P::multiply_heap(f, g);
+        CHECK(h == P::multiply_sort(f, g));
+        CHECK(h == P::multiply_merge(f, g));
+        CHECK(h == P::multiply_heap(g, f));
+    }
+}
+
+TEST_CASE("Frobenius: (x + y)^p = x^p + y^p in characteristic p") {
+    using P = Polynomial<GFp<7>>;
+    P x = P::variable(0), y = P::variable(1);
+    CHECK(pow(x + y, 7) == pow(x, 7) + pow(y, 7));
+    using PQ = Polynomial<Rational>;
+    CHECK(pow(PQ::variable(0) + PQ::variable(1), 7).size() == 8);
+}
+
+TEST_CASE("division algorithm: examples of Cox, Little, O'Shea (ch. 2, par. 3)") {
+    PolynomialRing<Rational, Lex> R{"x", "y"};
+    // Example 1
+    auto d1 = divide(R("x*y^2 + 1"), {R("x*y + 1"), R("y + 1")});
+    CHECK(d1.quotients[0] == R("y"));
+    CHECK(d1.quotients[1] == R("-1"));
+    CHECK(d1.remainder == R("2"));
+    // Example 2
+    auto d2 = divide(R("x^2*y + x*y^2 + y^2"), {R("x*y - 1"), R("y^2 - 1")});
+    CHECK(d2.quotients[0] == R("x + y"));
+    CHECK(d2.quotients[1] == R("1"));
+    CHECK(d2.remainder == R("x + y + 1"));
+    // Example 4: the remainder depends on the order of the divisors
+    auto d3 = divide(R("x^2*y + x*y^2 + y^2"), {R("y^2 - 1"), R("x*y - 1")});
+    CHECK(d3.quotients[0] == R("x + 1"));
+    CHECK(d3.quotients[1] == R("x"));
+    CHECK(d3.remainder == R("2*x + 1"));
+    // Example 5: f is in the ideal, but the remainder is non-zero for one order of divisors
+    auto d4 = divide(R("x*y^2 - x"), {R("x*y + 1"), R("y^2 - 1")});
+    CHECK(d4.remainder == R("-x - y"));
+    auto d5 = divide(R("x*y^2 - x"), {R("y^2 - 1"), R("x*y + 1")});
+    CHECK(d5.remainder.is_zero());
+}
+
+TEST_CASE_TEMPLATE("division identity on random input", O, Lex, GrLex, GRevLex) {
+    using P = Polynomial<GFp<101>, O>;
+    std::mt19937_64 rng(13);
+    for (int it = 0; it < 40; ++it) {
+        P f = random_polynomial<P>(rng, 3, 25, 8);
+        std::vector<P> F;
+        for (int k = 0; k < 1 + it % 4; ++k) F.push_back(random_polynomial<P>(rng, 3, 4, 4));
+        auto [qs, r] = divide(f, std::span<const P>(F));
+        P sum = r;
+        for (std::size_t i = 0; i < F.size(); ++i) {
+            sum += qs[i] * F[i];
+            // multideg(q_i f_i) <= multideg(f)
+            if (!qs[i].is_zero()) CHECK((O{}((qs[i] * F[i]).leading_monomial(), f.leading_monomial()) <= 0));
+        }
+        CHECK(sum == f);
+        for (const auto& t : r.terms())
+            for (const auto& g : F)
+                if (!g.is_zero()) CHECK_FALSE(g.leading_monomial().divides(t.monomial));
+        CHECK(reduce(f, std::span<const P>(F)) == r);
+    }
+}
+
+TEST_CASE("exact division, substitution, derivative, homogenization") {
+    PolynomialRing<Integer> R{"x", "y", "z"};
+    auto f = R("x^2 - y^2"), g = R("x + y");
+    CHECK(f.exact_div(g) == R("x - y"));
+    CHECK_THROWS(R("x^2 + y^2").exact_div(g));
+    CHECK(substitute(R("x^2 + y"), 0, R("y + z")) == R("y^2 + 2*y*z + z^2 + y"));
+    CHECK(derivative(R("x^3*y + 2*x*y^2 + 5"), 0) == R("3*x^2*y + 2*y^2"));
+    CHECK(derivative(R("x^3*y + 2*x*y^2 + 5"), 1) == R("x^3 + 4*x*y"));
+    auto h = homogenize(R("x^3 + x*y + 1"), 2);
+    CHECK(h == R("x^3 + x*y*z + z^3"));
+    CHECK(is_homogeneous(h));
+    CHECK_FALSE(is_homogeneous(R("x + 1")));
+}
+
+TEST_CASE("evaluation and conversion to univariate polynomials") {
+    PolynomialRing<Rational> R{"x", "y"};
+    auto f = R("x^2*y + 3*x - y^3");
+    CHECK(evaluate<Rational>(f, {Rational(2), Rational(1, 2)}) == Rational(2) + 6 - Rational(1, 8));
+    auto u = to_univariate(f, 0);  // (y) x^2 + 3 x + (-y^3)
+    CHECK(u.degree() == 2);
+    CHECK(u.coeff(2) == R("y"));
+    CHECK(u.coeff(0) == R("-y^3"));
+    CHECK(from_univariate(u, 0) == f);
+}
+
+TEST_CASE("resultant eliminates a variable") {
+    PolynomialRing<Integer> R{"x", "y"};
+    // circle and parabola: res_x(x^2 + y^2 - 1, y - x^2) = (y^2 + y - 1)^2
+    auto r = resultant(R("x^2 + y^2 - 1"), R("y - x^2"), 0);
+    CHECK(r == pow(R("y^2 + y - 1"), 2));
+}
+
+TEST_CASE("order and representation conversions") {
+    std::mt19937_64 rng(14);
+    using P = Polynomial<Rational, Lex>;
+    P f = random_polynomial<P>(rng, 4, 20, 6);
+    auto g = f.with_order<GRevLex>();
+    CHECK(g.size() == f.size());
+    CHECK(g.with_order<Lex>() == f);
+    auto s = f.with_monomial<StaticMonomial<4>>();
+    CHECK(s.with_monomial<DynMonomial>() == f);
+    CHECK(s.to_string() == f.to_string());
+}
+
+TEST_CASE("polynomials over polynomials: R[x][y]") {
+    using Inner = Polynomial<Rational>;
+    using Outer = Polynomial<Inner>;
+    Outer y = Outer::variable(0);
+    Inner x = Inner::variable(0);
+    Outer f = Outer(x + Inner(Rational(1))) * y + Outer(x);
+    CHECK((f * f).size() == 3);
+    CHECK(f.to_string() == "(x1 + 1)*x1 + x1");
+}
+
+}
