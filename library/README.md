@@ -7,7 +7,7 @@
 | `core` | новый | категории алгебр (`ring_tag` … `field_tag`), `algebra_traits<T>`, иерархия концептов групп и колец, вывод (`std::format`, `operator<<`) |
 | `groups` | курсовой проект «Обобщённые классы математических структур» | `Permutation<N>` (S_n), адаптеры `AdditiveGroupOf<R>`, `UnitGroup<F>` (Z_n и Z_p^* выводятся из колец), порядок элемента, подгруппы, центр, коммутант, таблица Кэли |
 | `rings` | курсовая работа «Обобщённая реализация алгоритмов для различных евклидовых колец» | `Integer`, `Rational` (Boost.Multiprecision), `Zmod<N>`, `GFp<P>`, поле частных `Fraction<D>`, обобщённый алгоритм Евклида, тест Миллера–Рабина, ρ-метод Полларда |
-| `poly` | курсовая работа «Разработка обобщённой библиотеки многочленов для компьютерной алгебры на основе С++20/23» | плотные `UPoly<R>` (Карацуба, деление, псевдоделение, НОД, бесквадратное разложение, факторизация над GF(p), результант), разреженные `Polynomial<R, Order, Monomial>` (мономиальные порядки, три алгоритма умножения, деление по Коксу, подстановка, производные, парсер) |
+| `poly` | курсовая работа «Разработка обобщённой библиотеки многочленов для компьютерной алгебры на основе С++20/23» | плотные `UPoly<R>` (Карацуба, деление, псевдоделение, НОД, бесквадратное разложение, факторизация над GF(p), результант), разреженные `Polynomial<R, Order, Monomial>` (мономиальные порядки, три алгоритма умножения, деление по Коксу, подстановка, производные, парсер); концепты `PolynomialType`, `PolynomialOverField`; обобщённые S-многочлены, редукция, критерий Бухбергера |
 | `validation` | оба проекта | проверка аксиом групп и колец с контрпримерами |
 
 ## Сборка
@@ -42,8 +42,8 @@ include/algebra/
   core/        traits.hpp concepts.hpp results.hpp format.hpp
   groups/      permutation.hpp adapters.hpp group_algorithms.hpp
   rings/       integer.hpp modular.hpp fraction.hpp gcd.hpp integer_algorithms.hpp
-  poly/        univariate.hpp univariate_algorithms.hpp monomial.hpp order.hpp
-               polynomial.hpp division.hpp operations.hpp ring.hpp random.hpp
+  poly/        univariate.hpp univariate_algorithms.hpp monomial.hpp order.hpp concepts.hpp
+               polynomial.hpp division.hpp s_polynomial.hpp operations.hpp ring.hpp random.hpp
   validation/  validators.hpp
 tests/         модульные тесты (doctest)
 examples/      demo.cpp

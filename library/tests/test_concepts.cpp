@@ -45,6 +45,14 @@ static_assert(IntegralDomain<UPoly<Polynomial<Rational>>>);
 static_assert(characteristic_v<Polynomial<GFp<5>>> == 5);
 static_assert(characteristic_v<Fraction<UPoly<GFp<3>>>> == 3);
 
+// polynomial concepts
+static_assert(PolynomialOverField<Polynomial<Rational>>);
+static_assert(PolynomialOverField<Polynomial<GFp<32003>, Lex, StaticMonomial<6>>>);
+static_assert(PolynomialType<Polynomial<Integer>> && !PolynomialOverField<Polynomial<Integer>>);
+static_assert(PolynomialOverField<Polynomial<Fraction<UPoly<Rational>>>>);  // Q(t)[x_1..x_n]
+static_assert(!PolynomialType<UPoly<Rational>>);   // dense univariate: a different interface
+static_assert(CoefficientField<GFp<5>> && !CoefficientField<Zmod<4>>);
+
 // orders and monomials
 static_assert(MonomialOrder<Lex, DynMonomial>);
 static_assert(MonomialOrder<BlockOrder<2, Lex, GRevLex>, StaticMonomial<5>>);

@@ -17,12 +17,14 @@
 #include "rings/integer_algorithms.hpp"
 #include "rings/modular.hpp"
 
+#include "poly/concepts.hpp"
 #include "poly/division.hpp"
 #include "poly/monomial.hpp"
 #include "poly/operations.hpp"
 #include "poly/order.hpp"
 #include "poly/polynomial.hpp"
 #include "poly/ring.hpp"
+#include "poly/s_polynomial.hpp"
 #include "poly/univariate.hpp"
 #include "poly/univariate_algorithms.hpp"
 

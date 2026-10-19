@@ -57,6 +57,14 @@ int main() {
     std::println("x^2y + xy^2 + y^2 = ({})(xy - 1) + ({})(y^2 - 1) + {}", R.to_string(div.quotients[0]),
                  R.to_string(div.quotients[1]), R.to_string(div.remainder));
 
+    PolynomialRing<Rational, GrLex> RG{"x", "y"};
+    auto F = RG({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
+    std::println("S(f1, f2) = {}, is Groebner basis: {}", RG.to_string(s_polynomial(F[0], F[1])),
+                 is_groebner_basis(std::span<const decltype(F)::value_type>(F)));
+    auto G = RG({"x^2", "x*y", "y^2 - 1/2*x"});
+    std::println("{{x^2, xy, y^2 - x/2}} is Groebner basis: {}",
+                 is_groebner_basis(std::span<const decltype(G)::value_type>(G)));
+
     PolynomialRing<Integer> RZ{"x", "y"};
     std::println("res_x(x^2 + y^2 - 1, y - x^2) = {}",
                  RZ.to_string(resultant(RZ("x^2 + y^2 - 1"), RZ("y - x^2"), 0)));
