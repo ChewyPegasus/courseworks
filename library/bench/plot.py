@@ -1,5 +1,5 @@
 """Figures (PDF, vector) and LaTeX tables for the coursework from the CSV
-results of bench_poly and sympy_bench.
+results of bench_poly (two runs) and reference_bench (FLINT, SymPy).
 
 Usage: python plot.py <results_dir> <tex_dir>
     figures -> <tex_dir>/images/*.pdf, tables -> <tex_dir>/tables/*.tex
@@ -7,17 +7,16 @@ Usage: python plot.py <results_dir> <tex_dir>
 import csv
 import os
 import sys
-from collections import defaultdict
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-# Categorical slots 1-4 of the reference palette, fixed order; markers are a
+# Categorical slots of the reference palette in fixed order; markers are a
 # second channel for black-and-white printing.
-COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
-MARKERS = ["o", "s", "^", "D"]
+COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]
+MARKERS = ["o", "s", "^", "D", "v", "P"]
 INK = "#3a3a38"
 GRID = "#d9d8d4"
 
@@ -42,6 +41,8 @@ plt.rcParams.update({
 
 def load(path):
     rows = []
+    if not os.path.exists(path):
+        return rows
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             r["param"] = int(r["param"])
@@ -55,17 +56,21 @@ def series(rows, **filt):
     return [r for r in rows if all(r[k] == v for k, v in filt.items())]
 
 
-def draw(ax, data, x, labels, xlabel, ylabel="время, мс", logx=True, logy=True):
+def one(rows, **filt):
+    s = series(rows, **filt)
+    return s[0]["time_ms"] if s else None
+
+
+def plot_lines(ax, data, labels, x, xlabel, logx=False, base=10):
     for i, (label, rows) in enumerate(zip(labels, data)):
-        xs = [r[x] for r in rows]
-        ys = [r["time_ms"] for r in rows]
-        ax.plot(xs, ys, color=COLORS[i], marker=MARKERS[i], label=label)
+        if not rows:
+            continue
+        ax.plot([r[x] for r in rows], [r["time_ms"] for r in rows], color=COLORS[i], marker=MARKERS[i], label=label)
     if logx:
-        ax.set_xscale("log", base=2 if x == "size" and logx == 2 else 10)
-    if logy:
-        ax.set_yscale("log")
+        ax.set_xscale("log", base=base)
+    ax.set_yscale("log")
     ax.set_xlabel(xlabel)
-    ax.set_ylabel(ylabel)
+    ax.set_ylabel("время, мс")
     ax.legend()
 
 
@@ -76,6 +81,8 @@ def save(fig, out, name):
 
 
 def fmt(ms):
+    if ms is None:
+        return "--"
     if ms >= 100:
         return f"{ms:.0f}"
     if ms >= 10:
@@ -85,12 +92,18 @@ def fmt(ms):
     return f"{ms:.3f}"
 
 
+def ratio(a, b, digits=1):
+    if a is None or b is None or b == 0:
+        return "--"
+    return f"{a / b:.{digits}f}"
+
+
 def table(path, header, body, colspec):
     with open(path, "w", encoding="utf-8") as f:
         f.write("\\begin{tabular}{" + colspec + "}\n\\hline\n")
         f.write(" & ".join(header) + " \\\\\n\\hline\n")
-        for row in body:
-            f.write(" & ".join(row) + " \\\\\n")
+        for row_ in body:
+            f.write(" & ".join(row_) + " \\\\\n")
         f.write("\\hline\n\\end{tabular}\n")
 
 
@@ -101,144 +114,231 @@ def main():
     os.makedirs(img, exist_ok=True)
     os.makedirs(tab, exist_ok=True)
     rows = load(os.path.join(results, "bench_poly.csv"))
-    sympy_path = os.path.join(results, "sympy.csv")
-    sym = load(sympy_path) if os.path.exists(sympy_path) else []
+    ref = load(os.path.join(results, "reference.csv"))
 
-    # 1. univariate multiplication: two panels (GF(p), Z)
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.6))
-    for ax, ring in zip(axes, ["GF(p)", "Z"]):
-        data = [series(rows, experiment="umul", ring=ring, variant="schoolbook"),
-                series(rows, experiment="umul", ring=ring, variant="karatsuba", param=16)]
-        draw(ax, data, "size", ["школьный", "Карацуба (порог 16)"], "длина n (число коэффициентов)")
-        ax.set_xscale("log", base=2)
-        ax.set_title("GF(p)" if ring == "GF(p)" else "Z", color=INK)
+    # ---- univariate multiplication ------------------------------------------------
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8))
+    plot_lines(axes[0], [series(rows, experiment="umul", ring="GF(p)", variant=v) for v in ["schoolbook", "karatsuba", "ntt"]]
+               + [series(ref, experiment="ref_umul", variant="flint")],
+               ["школьный", "Карацуба (порог 32)", "NTT", "FLINT"], "size", "длина n", True, 2)
+    axes[0].set_title("GF(p)", color=INK)
+    plot_lines(axes[1], [series(rows, experiment="umul", ring="Z", variant="schoolbook"),
+                         series(rows, experiment="umul", ring="Z", variant="karatsuba"),
+                         series(rows, experiment="umul", ring="BigInt", variant="karatsuba")],
+               ["школьный, Integer", "Карацуба, Integer", "Карацуба, BigInt"], "size", "длина n", True, 2)
+    axes[1].set_title("Z", color=INK)
     save(fig, img, "umul.pdf")
 
     body = []
     for n in sorted({r["size"] for r in series(rows, experiment="umul", ring="GF(p)")}):
-        cells = [str(n)]
-        for ring in ["GF(p)", "Z"]:
-            s = series(rows, experiment="umul", ring=ring, size=n, variant="schoolbook")
-            k = series(rows, experiment="umul", ring=ring, size=n, variant="karatsuba", param=16)
-            if s and k:
-                cells += [fmt(s[0]["time_ms"]), fmt(k[0]["time_ms"]), f"{s[0]['time_ms'] / k[0]['time_ms']:.1f}"]
-            else:
-                cells += ["--", "--", "--"]
-        body.append(cells)
-    table(os.path.join(tab, "umul.tex"),
-          ["$n$", "школ., мс", "Кар., мс", "уск.", "школ., мс", "Кар., мс", "уск."], body, "|r|rrr|rrr|")
+        s = one(rows, experiment="umul", ring="GF(p)", variant="schoolbook", size=n)
+        k = one(rows, experiment="umul", ring="GF(p)", variant="karatsuba", size=n)
+        t = one(rows, experiment="umul", ring="GF(p)", variant="ntt", size=n)
+        fl = one(ref, experiment="ref_umul", size=n)
+        best = min(x for x in (s, k, t) if x is not None)
+        body.append([str(n), fmt(s), fmt(k), fmt(t), fmt(fl), ratio(best, fl)])
+    table(os.path.join(tab, "umul.tex"), ["$n$", "школьный", "Карацуба", "NTT", "FLINT", "лучший/FLINT"], body,
+          "|r|rrr|r|r|")
 
-    # 2. Karatsuba threshold
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.6))
-    for ax, ring in zip(axes, ["GF(p)", "Z"]):
-        k = series(rows, experiment="uthreshold", ring=ring, variant="karatsuba")
-        s = series(rows, experiment="uthreshold", ring=ring, variant="schoolbook")
-        ax.plot([r["param"] for r in k], [r["time_ms"] for r in k], color=COLORS[1], marker=MARKERS[1],
-                label="Карацуба")
+    body = []
+    for n in sorted({r["size"] for r in series(rows, experiment="umul", ring="Z")}):
+        s = one(rows, experiment="umul", ring="Z", variant="schoolbook", size=n)
+        k = one(rows, experiment="umul", ring="Z", variant="karatsuba", size=n)
+        b = one(rows, experiment="umul", ring="BigInt", variant="karatsuba", size=n)
+        body.append([str(n), fmt(s), fmt(k), fmt(b), ratio(b, k)])
+    table(os.path.join(tab, "umulz.tex"), ["$n$", "школьный", "Карацуба", "Карацуба, BigInt", "BigInt/Integer"], body,
+          "|r|rr|r|r|")
+
+    # ---- thresholds ------------------------------------------------------------------
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.6))
+    for ax, ring_name in zip(axes, ["GF(p)", "Z"]):
+        k = series(rows, experiment="uthreshold", ring=ring_name, variant="karatsuba")
+        s = series(rows, experiment="uthreshold", ring=ring_name, variant="schoolbook")
+        ax.plot([r["param"] for r in k], [r["time_ms"] for r in k], color=COLORS[1], marker=MARKERS[1], label="Карацуба")
         ax.axhline(s[0]["time_ms"], color=COLORS[0], linestyle="--", linewidth=1.5, label="школьный")
         ax.set_xscale("log", base=2)
+        ax.set_yscale("log")
         ax.set_xlabel("порог перехода на школьный метод")
         ax.set_ylabel("время, мс")
-        ax.set_title(f"{ring}, n = {s[0]['size']}", color=INK)
+        ax.set_title(f"{ring_name}, n = {s[0]['size']}", color=INK)
         ax.legend()
     save(fig, img, "uthreshold.pdf")
 
-    # 3. Fateman: algorithms + SymPy
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="fateman", variant=v) for v in ["heap", "sort", "merge"]]
-    labels = ["куча (Джонсон)", "сортировка", "слияние"]
-    if sym:
-        data.append(series(sym, ring="GF(p)"))
-        labels.append("SymPy (dict)")
-    draw(ax, data, "param", labels, "степень n в тесте Фейтмана", logx=False)
-    save(fig, img, "fateman.pdf")
+    body = []
+    for n in sorted({r["size"] for r in series(rows, experiment="nttthreshold")}):
+        k = one(rows, experiment="nttthreshold", variant="karatsuba", size=n)
+        t = one(rows, experiment="nttthreshold", variant="ntt", size=n)
+        body.append([str(n), fmt(k), fmt(t), ratio(k, t, 2)])
+    table(os.path.join(tab, "nttthreshold.tex"), ["$n$", "Карацуба, мс", "NTT, мс", "Карацуба/NTT"], body, "|r|rr|r|")
 
+    # ---- delayed reduction -------------------------------------------------------------
+    body = []
+    for r in series(rows, experiment="accum", variant="delayed"):
+        imm = one(rows, experiment="accum", variant="immediate", ring=r["ring"], size=r["size"])
+        what = {"schoolbook": "школьный, $n = {}$", "chained": "цепочки, Фейтман $n = {}$",
+                "array": "массив, Фейтман $n = {}$"}[r["ring"]]
+        label = what.format(r["size"] if r["ring"] == "schoolbook" else r["param"])
+        body.append([label, fmt(imm), fmt(r["time_ms"]), ratio(imm, r["time_ms"])])
+    table(os.path.join(tab, "accum.tex"), ["операция", "сразу, мс", "отложенно, мс", "ускорение"], body, "|l|rr|r|")
+
+    # ---- multivariate algorithms (dense) -----------------------------------------------
+    algos = ["merge", "sort", "heap", "chained", "array"]
+    names = ["слияние", "сортировка", "куча", "куча с цепочками", "массив"]
+    fig, ax = plt.subplots(figsize=(6.6, 4.1))
+    plot_lines(ax, [series(rows, experiment="fateman", variant=v) for v in algos], names, "param",
+               "степень n в тесте Фейтмана")
+    save(fig, img, "fateman.pdf")
     body = []
     for n in sorted({r["param"] for r in series(rows, experiment="fateman")}):
-        cells = [str(n)]
-        h = series(rows, experiment="fateman", variant="heap", param=n)
-        cells.append(str(h[0]["size"]))
-        for v in ["heap", "sort", "merge"]:
-            s = series(rows, experiment="fateman", variant=v, param=n)
-            cells.append(fmt(s[0]["time_ms"]) if s else "--")
-        sy = series(sym, ring="GF(p)", param=n)
-        cells.append(fmt(sy[0]["time_ms"]) if sy else "--")
-        body.append(cells)
-    table(os.path.join(tab, "fateman.tex"), ["$n$", "термов $f$", "куча", "сорт.", "слияние", "SymPy"], body,
-          "|r|r|rrr|r|")
+        size = series(rows, experiment="fateman", param=n)[0]["size"]
+        body.append([str(n), str(size)] + [fmt(one(rows, experiment="fateman", variant=v, param=n)) for v in algos])
+    table(os.path.join(tab, "fateman.tex"), ["$n$", "термов $f$", "слияние", "сорт.", "куча", "цепочки", "массив"],
+          body, "|r|r|rrrrr|")
 
-    # 4. sparse
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="sparse", variant=v) for v in ["heap", "sort", "merge"]]
-    draw(ax, data, "size", ["куча (Джонсон)", "сортировка", "слияние"], "число термов сомножителя")
+    # density
+    fig, ax = plt.subplots(figsize=(6.6, 4.0))
+    for i, (v, label) in enumerate([("array", "массив"), ("chained", "куча с цепочками")]):
+        s = series(rows, experiment="density", variant=v)
+        ax.plot([r["param"] / 100.0 for r in s], [r["time_ms"] for r in s], color=COLORS[i + 3], marker=MARKERS[i + 3],
+                label=label)
+    ax.axvline(5, color=INK, linestyle=":", linewidth=1)
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.invert_xaxis()
+    ax.set_xlabel("отношение числа ячеек массива к числу произведений nm")
+    ax.set_ylabel("время, мс")
+    ax.legend()
+    save(fig, img, "density.pdf")
+
+    # ---- sparse ---------------------------------------------------------------------
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.9))
+    plot_lines(axes[0], [series(rows, experiment="sparse", variant=v) for v in ["merge", "sort", "heap", "chained"]],
+               ["слияние", "сортировка", "куча", "куча с цепочками"], "size", "число термов сомножителя", True)
+    axes[0].set_title("алгоритмы (DynMonomial)", color=INK)
+    plot_lines(axes[1], [series(rows, experiment="sparsebest", variant="default"),
+                         series(ref, experiment="ref_sparse", variant="flint"),
+                         series(ref, experiment="ref_sparse", variant="sympy")],
+               ["библиотека (упакованные мономы)", "FLINT", "SymPy"], "size", "число термов сомножителя", True)
+    axes[1].set_title("сравнение с FLINT и SymPy", color=INK)
     save(fig, img, "sparse.pdf")
-
-    # 5. monomial representation
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="monomial", variant=v) for v in ["DynMonomial", "StaticMonomial<4>"]]
-    draw(ax, data, "param", ["DynMonomial (std::vector)", "StaticMonomial<4> (std::array)"],
-         "степень n в тесте Фейтмана", logx=False)
-    save(fig, img, "monomial.pdf")
-
     body = []
-    for n in sorted({r["param"] for r in series(rows, experiment="monomial")}):
-        d = series(rows, experiment="monomial", variant="DynMonomial", param=n)
-        s = series(rows, experiment="monomial", variant="StaticMonomial<4>", param=n)
-        if d and s:
-            body.append([str(n), str(d[0]["size"]), fmt(d[0]["time_ms"]), fmt(s[0]["time_ms"]),
-                         f"{d[0]['time_ms'] / s[0]['time_ms']:.1f}"])
-    table(os.path.join(tab, "monomial.tex"), ["$n$", "термов $f$", "Dyn, мс", "Static, мс", "отношение"], body,
-          "|r|r|rr|r|")
+    for r in series(rows, experiment="sparsebest", variant="default"):
+        fl = series(ref, experiment="ref_sparse", variant="flint")
+        sy = series(ref, experiment="ref_sparse", variant="sympy")
+        # match by the requested number of terms (25, 50, ...): same position in the list
+        k = series(rows, experiment="sparsebest", variant="default").index(r)
+        flr = fl[k] if k < len(fl) else None
+        syr = sy[k] if k < len(sy) else None
+        body.append([str(r["size"]), str(r["param"]), fmt(r["time_ms"]),
+                     f"{flr['size']}" if flr else "--", fmt(flr["time_ms"] if flr else None),
+                     fmt(syr["time_ms"] if syr else None),
+                     ratio(r["time_ms"], flr["time_ms"] if flr else None, 2)])
+    table(os.path.join(tab, "sparse.tex"),
+          ["термов", "термов $fg$", "библиотека", "термов (FLINT)", "FLINT", "SymPy", "библ./FLINT"], body,
+          "|r|r|r|r|r|r|r|")
 
-    # 6. coefficient rings
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="coeff", ring=r) for r in ["GF(p)", "Z", "Q"]]
-    draw(ax, data, "param", ["GF(p), p = 1000003", "Z (cpp_int)", "Q (cpp_rational)"],
-         "степень n в тесте Фейтмана", logx=False)
-    save(fig, img, "coeff.pdf")
-
-    body = []
-    for n in sorted({r["param"] for r in series(rows, experiment="coeff")}):
-        cells = [str(n)]
-        for r in ["GF(p)", "Z", "Q"]:
-            s = series(rows, experiment="coeff", ring=r, param=n)
-            cells.append(fmt(s[0]["time_ms"]) if s else "--")
-        sy = series(sym, ring="Z", param=n)
-        cells.append(fmt(sy[0]["time_ms"]) if sy else "--")
-        body.append(cells)
-    table(os.path.join(tab, "coeff.tex"), ["$n$", "GF($p$)", "$\\mathbb{Z}$", "$\\mathbb{Q}$",
-                                           "SymPy, $\\mathbb{Z}$"], body, "|r|rrr|r|")
-
-    # 7. orders
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="order", variant=v) for v in ["lex", "grlex", "grevlex"]]
-    draw(ax, data, "param", ["lex", "grlex", "grevlex"], "степень n в тесте Фейтмана", logx=False)
-    save(fig, img, "order.pdf")
-
-    # 8. division
-    fig, ax = plt.subplots(figsize=(6.4, 4))
-    data = [series(rows, experiment="division", variant="reduce", ring=o) for o in ["lex", "grlex", "grevlex"]]
-    draw(ax, data, "size", ["lex", "grlex", "grevlex"], "число термов делимого f")
-    save(fig, img, "division.pdf")
-
-    # heap v1 vs v2 (measured interleaved in the same run)
+    # ---- heap versions, monomials, coefficients, orders ---------------------------------
     body = []
     for n in sorted({r["param"] for r in series(rows, experiment="heapver")}):
         cells = [str(n), str(series(rows, experiment="heapver", param=n)[0]["size"])]
-        for ring in ["Dyn", "Static"]:
-            v1 = series(rows, experiment="heapver", variant="v1", ring=ring, param=n)[0]["time_ms"]
-            v2 = series(rows, experiment="heapver", variant="v2", ring=ring, param=n)[0]["time_ms"]
-            cells += [fmt(v1), fmt(v2), f"{v1 / v2:.2f}"]
+        for rg in ["Dyn", "Static"]:
+            v1 = one(rows, experiment="heapver", variant="v1", ring=rg, param=n)
+            v2 = one(rows, experiment="heapver", variant="v2", ring=rg, param=n)
+            cells += [fmt(v1), fmt(v2), ratio(v1, v2, 2)]
         body.append(cells)
     table(os.path.join(tab, "heapver.tex"),
-          ["$n$", "термов $f$", "Dyn v1", "Dyn v2", "v1/v2", "Static v1", "Static v2", "v1/v2"], body,
-          "|r|r|rrr|rrr|")
+          ["$n$", "термов $f$", "Dyn v1", "Dyn v2", "v1/v2", "Static v1", "Static v2", "v1/v2"], body, "|r|r|rrr|rrr|")
 
-    # run-to-run spread: the whole benchmark was executed twice
-    run2_path = os.path.join(results, "bench_poly_run2.csv")
-    if os.path.exists(run2_path):
+    reps = ["DynMonomial", "StaticMonomial<4>", "Packed16", "Packed12"]
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="monomial")}):
+        t = [one(rows, experiment="monomial", variant=v, param=n) for v in reps]
+        body.append([str(n), str(series(rows, experiment="monomial", param=n)[0]["size"])] + [fmt(x) for x in t]
+                    + [ratio(t[0], t[3])])
+    table(os.path.join(tab, "monomial.tex"),
+          ["$n$", "термов $f$", "Dyn", "Static", "Packed, 2 слова", "Packed, 1 слово", "Dyn/Packed"], body,
+          "|r|r|rrrr|r|")
+
+    rings = ["GF(p)", "Integer", "BigInt", "Rational", "BigRational"]
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="coeff")}):
+        t = [one(rows, experiment="coeff", ring=rg, param=n) for rg in rings]
+        body.append([str(n)] + [fmt(x) for x in t] + [ratio(t[2], t[1]), ratio(t[4], t[3])])
+    table(os.path.join(tab, "coeff.tex"),
+          ["$n$", "GF($p$)", "Integer", "BigInt", "Rational", "BigRational", "BigInt/Int.", "BigRat./Rat."], body,
+          "|r|rrrrr|rr|")
+
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="order")}):
+        t = [one(rows, experiment="order", variant=v, param=n) for v in ["lex", "grlex", "grevlex"]]
+        body.append([str(n)] + [fmt(x) for x in t])
+    table(os.path.join(tab, "order.tex"), ["$n$", "lex", "grlex", "grevlex"], body, "|r|rrr|")
+
+    # ---- before / after and references -------------------------------------------------
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.9))
+    for ax, rg, title in zip(axes, ["GF(p)", "Z"], ["GF(p)", "Z"]):
+        data = [series(rows, experiment="beforeafter", variant="old", ring=rg),
+                series(rows, experiment="beforeafter", variant="new", ring=rg),
+                series(ref, experiment="ref_fateman", variant="flint", ring=rg),
+                series(ref, experiment="ref_fateman", variant="sympy", ring=rg)]
+        plot_lines(ax, data, ["прежняя версия", "новая версия", "FLINT", "SymPy"], "param",
+                   "степень n в тесте Фейтмана")
+        ax.set_title(title, color=INK)
+    save(fig, img, "beforeafter.pdf")
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="beforeafter")}):
+        old_f = one(rows, experiment="beforeafter", variant="old", ring="GF(p)", param=n)
+        new_f = one(rows, experiment="beforeafter", variant="new", ring="GF(p)", param=n)
+        dyn_f = one(rows, experiment="beforeafter", variant="new-dyn", ring="GF(p)", param=n)
+        fl_f = one(ref, experiment="ref_fateman", variant="flint", ring="GF(p)", param=n)
+        old_z = one(rows, experiment="beforeafter", variant="old", ring="Z", param=n)
+        new_z = one(rows, experiment="beforeafter", variant="new", ring="Z", param=n)
+        fl_z = one(ref, experiment="ref_fateman", variant="flint", ring="Z", param=n)
+        body.append([str(n), fmt(old_f), fmt(dyn_f), fmt(new_f), fmt(fl_f), ratio(new_f, fl_f),
+                     fmt(old_z), fmt(new_z), fmt(fl_z), ratio(new_z, fl_z)])
+    table(os.path.join(tab, "beforeafter.tex"),
+          ["$n$", "было", "Dyn", "Packed", "FLINT", "/FLINT", "было", "стало", "FLINT", "/FLINT"], body,
+          "|r|rrrr|r|rrr|r|")
+    body = []
+    for n in sorted({r["param"] for r in series(ref, experiment="ref_fateman", variant="sympy")}):
+        new_f = one(rows, experiment="beforeafter", variant="new", ring="GF(p)", param=n)
+        new_z = one(rows, experiment="beforeafter", variant="new", ring="Z", param=n)
+        sy_f = one(ref, experiment="ref_fateman", variant="sympy", ring="GF(p)", param=n)
+        sy_z = one(ref, experiment="ref_fateman", variant="sympy", ring="Z", param=n)
+        if new_f is None:
+            continue
+        body.append([str(n), fmt(sy_f), fmt(new_f), ratio(sy_f, new_f, 0), fmt(sy_z), fmt(new_z), ratio(sy_z, new_z, 0)])
+    table(os.path.join(tab, "sympy.tex"),
+          ["$n$", "SymPy GF($p$)", "библ.", "SymPy/библ.", "SymPy $\\mathbb{Z}$", "библ.", "SymPy/библ."], body,
+          "|r|rr|r|rr|r|")
+
+    # ---- division ---------------------------------------------------------------------
+    body = []
+    for n in sorted({r["size"] for r in series(rows, experiment="division", variant="steps")}):
+        cells = [str(n)]
+        for o in ["lex", "grlex", "grevlex"]:
+            st = series(rows, experiment="division", variant="steps", ring=o, size=n)
+            g = one(rows, experiment="division", variant="geobucket", ring=o, size=n)
+            m = one(rows, experiment="division", variant="merging", ring=o, size=n)
+            cells += [str(st[0]["param"]) if st else "--", fmt(m), fmt(g)]
+        body.append(cells)
+    table(os.path.join(tab, "division.tex"),
+          ["термов $f$", "шагов", "слиян.", "геоб.", "шагов", "слиян.", "геоб.", "шагов", "слиян.", "геоб."], body,
+          "|r|rrr|rrr|rrr|")
+    fig, ax = plt.subplots(figsize=(6.6, 4.0))
+    data, labels = [], []
+    for o in ["lex", "grevlex"]:
+        for v, vn in [("merging", "слияние"), ("geobucket", "геобакеты")]:
+            data.append(series(rows, experiment="division", variant=v, ring=o))
+            labels.append(f"{o}, {vn}")
+    plot_lines(ax, data, labels, "size", "число термов делимого f", True)
+    save(fig, img, "division.pdf")
+
+    # ---- run-to-run spread -------------------------------------------------------------
+    run2 = load(os.path.join(results, "bench_poly_run2.csv"))
+    if run2:
         key = lambda r: (r["experiment"], r["variant"], r["ring"], r["param"], r["size"])
-        second = {key(r): r["time_ms"] for r in load(run2_path) if r["variant"] != "steps"}
+        second = {key(r): r["time_ms"] for r in run2 if r["variant"] != "steps"}
         ratios = sorted(abs(second[key(r)] / r["time_ms"] - 1.0) for r in rows
                         if r["variant"] != "steps" and key(r) in second and r["time_ms"] >= 1.0)
         q = lambda p: ratios[min(len(ratios) - 1, int(p * len(ratios)))]
@@ -250,21 +350,6 @@ def main():
             f.write(f"максимум & {100 * ratios[-1]:.1f}\\% \\\\\n")
             f.write("\\hline\n\\end{tabular}\n")
         print(f"noise: n={len(ratios)} median={q(0.5):.3f} p90={q(0.9):.3f} max={ratios[-1]:.3f}")
-
-    # steps rows: param = reduction steps, time_ms = number of remainder terms
-    body = []
-    for n in sorted({r["size"] for r in series(rows, experiment="division")}):
-        cells = [str(n)]
-        for o in ["lex", "grlex", "grevlex"]:
-            st = series(rows, experiment="division", ring=o, variant="steps", size=n)
-            t = series(rows, experiment="division", ring=o, variant="reduce", size=n)
-            cells.append(str(st[0]["param"]) if st else "--")
-            cells.append(fmt(t[0]["time_ms"]) if t else "--")
-            cells.append(f"{1000.0 * t[0]['time_ms'] / st[0]['param']:.1f}" if st and t and st[0]["param"] else "--")
-        body.append(cells)
-    table(os.path.join(tab, "division.tex"),
-          ["термов $f$", "шагов", "мс", "мкс/шаг", "шагов", "мс", "мкс/шаг", "шагов", "мс", "мкс/шаг"], body,
-          "|r|rrr|rrr|rrr|")
 
 
 if __name__ == "__main__":
