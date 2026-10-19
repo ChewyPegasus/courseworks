@@ -427,7 +427,8 @@ public:
             using Raw = RawArithmetic<R>;
             if (Raw::fits(A.coefficient, B.coefficient)) {
                 using raw_t = typename Raw::raw_type;
-                std::vector<raw_t> ra, rb;
+                using lift_t = typename Raw::lift_type;
+                std::vector<lift_t> ra, rb;
                 ra.reserve(na);
                 rb.reserve(nb);
                 for (const auto& c : A.coefficient) ra.push_back(Raw::lift(c));
@@ -442,11 +443,11 @@ public:
                     while (i_start < na && A.index[i_start] + bi[nb - 1] < lo) ++i_start;
                     for (std::size_t i = i_start; i < na && A.index[i] + bi[0] < hi; ++i) {
                         const std::size_t base = A.index[i];
-                        const raw_t c = ra[i];
+                        const lift_t c = ra[i];
                         std::size_t j = jpos[i];
                         while (j < nb && base + bi[j] < lo) ++j;
                         raw_t* cell = raw.data() + (base - lo);
-                        for (; j < nb && base + bi[j] < hi; ++j) cell[bi[j]] += c * rb[j];
+                        for (; j < nb && base + bi[j] < hi; ++j) cell[bi[j]] += Raw::mul(c, rb[j]);
                         jpos[i] = j;
                     }
                     for (std::size_t k = 0; k < hi - lo; ++k) {

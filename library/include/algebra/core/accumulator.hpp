@@ -17,12 +17,13 @@ namespace algebra {
 // of products of its elements can be accumulated without any normalization
 // and without overflow checks, provided that fits(a, b) holds for the operand
 // coefficients a, b (it bounds max|a_i| max|b_j| min(|a|, |b|)). lift maps an
-// element to raw_type, lower maps an exact sum back into R.
+// element to the operand type lift_type (one machine word), mul forms the
+// widened product in raw_type, lower maps an exact sum back into R.
 template<typename R>
 struct RawArithmetic;  // not defined: no raw arithmetic
 
 template<typename R>
-concept HasRawArithmetic = requires { typename RawArithmetic<R>::raw_type; };
+concept HasRawArithmetic = requires { typename RawArithmetic<R>::raw_type; typename RawArithmetic<R>::lift_type; };
 
 template<typename R>
 class Accumulator {

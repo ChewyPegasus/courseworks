@@ -148,11 +148,13 @@ inline constexpr bool is_zmod<Zmod<N>> = true;
 template<std::uint64_t N>
 struct RawArithmetic<Zmod<N>> {
     using raw_type = std::uint64_t;
+    using lift_type = std::uint32_t;
     static bool fits(std::span<const Zmod<N>> a, std::span<const Zmod<N>> b) {
         using u128 = unsigned __int128;
         return u128(N - 1) * (N - 1) * std::min(a.size(), b.size()) < (u128(1) << 64);
     }
-    static raw_type lift(const Zmod<N>& x) { return x.value(); }
+    static lift_type lift(const Zmod<N>& x) { return static_cast<lift_type>(x.value()); }
+    static raw_type mul(lift_type a, lift_type b) { return static_cast<raw_type>(a) * b; }
     static Zmod<N> lower(raw_type s) { return Zmod<N>::from_raw(s % N); }
 };
 

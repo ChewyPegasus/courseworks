@@ -319,6 +319,7 @@ private:
 template<>
 struct RawArithmetic<Integer> {
     using raw_type = __int128;
+    using lift_type = std::int64_t;   // operands stay one machine word
     // sufficient condition without 128-bit division (not available with the
     // MSVC runtime): bit_width(max|a|) + bit_width(max|b|) + bit_width(count) <= 126
     // implies max|a| max|b| count < 2^126
@@ -338,7 +339,9 @@ struct RawArithmetic<Integer> {
         const std::uint64_t count = std::min(a.size(), b.size());
         return std::bit_width(ma) + std::bit_width(mb) + std::bit_width(count) <= 126;
     }
-    static raw_type lift(const Integer& x) { return x.small_value(); }
+    static lift_type lift(const Integer& x) { return x.small_value(); }
+    // 64 x 64 -> 128 bit product: one machine multiplication
+    static raw_type mul(lift_type a, lift_type b) { return static_cast<raw_type>(a) * b; }
     static Integer lower(raw_type s) { return Integer::from_i128(s); }
 };
 
