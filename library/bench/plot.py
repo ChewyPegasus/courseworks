@@ -108,8 +108,8 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(9, 3.6))
     for ax, ring in zip(axes, ["GF(p)", "Z"]):
         data = [series(rows, experiment="umul", ring=ring, variant="schoolbook"),
-                series(rows, experiment="umul", ring=ring, variant="karatsuba", param=32)]
-        draw(ax, data, "size", ["школьный", "Карацуба (порог 32)"], "длина n (число коэффициентов)")
+                series(rows, experiment="umul", ring=ring, variant="karatsuba", param=16)]
+        draw(ax, data, "size", ["школьный", "Карацуба (порог 16)"], "длина n (число коэффициентов)")
         ax.set_xscale("log", base=2)
         ax.set_title("GF(p)" if ring == "GF(p)" else "Z", color=INK)
     save(fig, img, "umul.pdf")
@@ -119,7 +119,7 @@ def main():
         cells = [str(n)]
         for ring in ["GF(p)", "Z"]:
             s = series(rows, experiment="umul", ring=ring, size=n, variant="schoolbook")
-            k = series(rows, experiment="umul", ring=ring, size=n, variant="karatsuba", param=32)
+            k = series(rows, experiment="umul", ring=ring, size=n, variant="karatsuba", param=16)
             if s and k:
                 cells += [fmt(s[0]["time_ms"]), fmt(k[0]["time_ms"]), f"{s[0]['time_ms'] / k[0]['time_ms']:.1f}"]
             else:
@@ -220,6 +220,36 @@ def main():
     data = [series(rows, experiment="division", variant="reduce", ring=o) for o in ["lex", "grlex", "grevlex"]]
     draw(ax, data, "size", ["lex", "grlex", "grevlex"], "число термов делимого f")
     save(fig, img, "division.pdf")
+
+    # heap v1 vs v2 (measured interleaved in the same run)
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="heapver")}):
+        cells = [str(n), str(series(rows, experiment="heapver", param=n)[0]["size"])]
+        for ring in ["Dyn", "Static"]:
+            v1 = series(rows, experiment="heapver", variant="v1", ring=ring, param=n)[0]["time_ms"]
+            v2 = series(rows, experiment="heapver", variant="v2", ring=ring, param=n)[0]["time_ms"]
+            cells += [fmt(v1), fmt(v2), f"{v1 / v2:.2f}"]
+        body.append(cells)
+    table(os.path.join(tab, "heapver.tex"),
+          ["$n$", "термов $f$", "Dyn v1", "Dyn v2", "v1/v2", "Static v1", "Static v2", "v1/v2"], body,
+          "|r|r|rrr|rrr|")
+
+    # run-to-run spread: the whole benchmark was executed twice
+    run2_path = os.path.join(results, "bench_poly_run2.csv")
+    if os.path.exists(run2_path):
+        key = lambda r: (r["experiment"], r["variant"], r["ring"], r["param"], r["size"])
+        second = {key(r): r["time_ms"] for r in load(run2_path) if r["variant"] != "steps"}
+        ratios = sorted(abs(second[key(r)] / r["time_ms"] - 1.0) for r in rows
+                        if r["variant"] != "steps" and key(r) in second and r["time_ms"] >= 1.0)
+        q = lambda p: ratios[min(len(ratios) - 1, int(p * len(ratios)))]
+        with open(os.path.join(tab, "noise.tex"), "w", encoding="utf-8") as f:
+            f.write("\\begin{tabular}{|l|r|}\n\\hline\n")
+            f.write(f"число сравнённых замеров (не короче 1 мс) & {len(ratios)} \\\\\n")
+            f.write(f"медиана относительного расхождения & {100 * q(0.5):.1f}\\% \\\\\n")
+            f.write(f"90-й процентиль & {100 * q(0.9):.1f}\\% \\\\\n")
+            f.write(f"максимум & {100 * ratios[-1]:.1f}\\% \\\\\n")
+            f.write("\\hline\n\\end{tabular}\n")
+        print(f"noise: n={len(ratios)} median={q(0.5):.3f} p90={q(0.9):.3f} max={ratios[-1]:.3f}")
 
     # steps rows: param = reduction steps, time_ms = number of remainder terms
     body = []

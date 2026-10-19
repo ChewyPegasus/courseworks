@@ -42,7 +42,7 @@ std::vector<R> mul_schoolbook(const std::vector<R>& a, const std::vector<R>& b);
 template<CommutativeRing R>
 std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, std::size_t threshold);
 
-inline constexpr std::size_t default_karatsuba_threshold = 32;
+inline constexpr std::size_t default_karatsuba_threshold = 16;  // chosen experimentally (coursework, ch. 4)
 
 template<CommutativeRing R>
 class UPoly {
