@@ -114,7 +114,8 @@ void univariate_gfp() {
         std::vector<Variant> vs;
         if (n <= 8192)
             vs.push_back({"schoolbook", "GF(p)", 0, [&] { return mul_schoolbook(a.coeffs(), b.coeffs()).size(); }});
-        vs.push_back({"karatsuba", "GF(p)", 16, [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), 16).size(); }});
+        vs.push_back({"karatsuba", "GF(p)", long(default_karatsuba_threshold),
+                      [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), default_karatsuba_threshold).size(); }});
         vs.push_back({"ntt", "GF(p)", 0, [&] { return mul_ntt(a.coeffs(), b.coeffs()).size(); }});
         measure_group("umul", n, std::move(vs));
     }
@@ -130,8 +131,10 @@ void univariate_z() {
         for (const auto& c : b.coeffs()) bb.push_back(c.to_big());
         measure_group("umul", n, {
             {"schoolbook", "Z", 0, [&] { return mul_schoolbook(a.coeffs(), b.coeffs()).size(); }},
-            {"karatsuba", "Z", 16, [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), 16).size(); }},
-            {"karatsuba", "BigInt", 16, [&] { return mul_karatsuba(ba, bb, 16).size(); }},
+            {"karatsuba", "Z", long(default_karatsuba_threshold),
+             [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), default_karatsuba_threshold).size(); }},
+            {"karatsuba", "BigInt", long(default_karatsuba_threshold),
+             [&] { return mul_karatsuba(ba, bb, default_karatsuba_threshold).size(); }},
         });
     }
 }
@@ -151,10 +154,11 @@ void threshold(std::string_view ring, std::size_t n) {
 
 void ntt_threshold() {
     std::mt19937_64 rng(6);
-    for (std::size_t n : {16u, 24u, 32u, 48u, 64u, 96u, 128u, 192u, 256u, 384u, 512u}) {
+    constexpr std::size_t th = default_karatsuba_threshold;
+    for (std::size_t n : {64u, 96u, 128u, 192u, 256u, 384u, 512u, 768u, 1024u, 1536u, 2048u}) {
         auto a = random_upoly<Fp>(rng, n - 1), b = random_upoly<Fp>(rng, n - 1);
         measure_group("nttthreshold", n, {
-            {"karatsuba", "GF(p)", 16, [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), 16).size(); }},
+            {"karatsuba", "GF(p)", th, [&] { return mul_karatsuba(a.coeffs(), b.coeffs(), th).size(); }},
             {"ntt", "GF(p)", 0, [&] { return mul_ntt(a.coeffs(), b.coeffs()).size(); }},
         });
     }
@@ -377,6 +381,24 @@ void sparse_best() {
     }
 }
 
+// Array against chained heap as a function of cells / (n m): random
+// polynomials in 4 variables with exponents of total degree <= 12 (array of
+// 25^4 cells) and a growing number of terms.
+void density() {
+    using P = Polynomial<Fp, GRevLex, Packed>;
+    std::mt19937_64 rng(9);
+    for (std::size_t t : {20u, 40u, 80u, 160u, 320u, 640u, 1280u}) {
+        P f = random_polynomial<P>(rng, 4, t, 12), g = random_polynomial<P>(rng, 4, t, 12);
+        std::size_t cells = 1;
+        for (std::size_t i = 0; i < 4; ++i) cells *= std::size_t(f.degree(i)) + g.degree(i) + 1;
+        const long long ratio_x100 = static_cast<long long>(100.0 * double(cells) / double(f.size() * g.size()));
+        measure_group("density", f.size(), {
+            {"array", "GF(p)", ratio_x100, [&] { return P::multiply_array(f, g, std::size_t(1) << 30)->size(); }},
+            {"chained", "GF(p)", ratio_x100, [&] { return P::multiply_chained(f, g).size(); }},
+        });
+    }
+}
+
 // ---- multivariate division -------------------------------------------------------
 
 // A random f divided by the same 4 random polynomials in the three orders,
@@ -453,6 +475,7 @@ int main(int argc, char** argv) {
     if (wanted(args, "order")) orders();
     if (wanted(args, "beforeafter")) before_after(20);
     if (wanted(args, "sparsebest")) sparse_best();
+    if (wanted(args, "density")) density();
     if (wanted(args, "division")) division();
     if (sink == 42) std::println("");  // never true in practice; prevents dead-code elimination
 }

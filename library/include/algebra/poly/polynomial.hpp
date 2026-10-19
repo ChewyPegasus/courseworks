@@ -565,7 +565,7 @@ public:
     // Default multiplication: the dense array when the array is not much
     // larger than the number of products (dense data), the chained heap
     // otherwise. The constant is chosen experimentally.
-    static constexpr std::size_t array_density_factor = 4;     // cells <= factor * n * m
+    static constexpr std::size_t array_density_factor = 5;     // cells <= factor * n * m (crossover measured near 5.5)
     static constexpr std::size_t array_max_cells = std::size_t(1) << 30;  // only one window is allocated
 
     static Polynomial multiply(const Polynomial& f, const Polynomial& g) {

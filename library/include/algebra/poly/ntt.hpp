@@ -40,6 +40,56 @@ constexpr std::uint32_t power(std::uint32_t a, std::uint64_t e) {
     return r;
 }
 
+// Roots of unity for all stages up to the largest length used so far, with
+// Shoup's precomputed quotients: roots[h + k] = w_{2h}^k for k < h, where w_L is
+// a primitive L-th root of unity; quot[i] = floor(roots[i] * 2^32 / P).
+// Built once per prime and grown on demand (per thread).
+template<std::uint32_t P, std::uint32_t G>
+struct RootTable {
+    std::vector<std::uint32_t> roots{0, 1}, quot{0, 0}, iroots{0, 1}, iquot{0, 0};
+
+    static std::uint32_t shoup_quotient(std::uint32_t w) {
+        return static_cast<std::uint32_t>((std::uint64_t(w) << 32) / P);
+    }
+
+    void ensure(std::size_t length) {
+        std::size_t have = roots.size();  // stages up to `have` are present
+        if (have >= length) return;
+        roots.resize(length);
+        quot.resize(length);
+        iroots.resize(length);
+        iquot.resize(length);
+        for (std::size_t h = have; h < length; h <<= 1) {
+            const std::uint32_t w = power<P>(G, (P - 1) / (2 * h));
+            const std::uint32_t iw = power<P>(w, P - 2);
+            roots[h] = 1;
+            iroots[h] = 1;
+            for (std::size_t k = 1; k < h; ++k) {
+                roots[h + k] = mul<P>(roots[h + k - 1], w);
+                iroots[h + k] = mul<P>(iroots[h + k - 1], iw);
+            }
+            for (std::size_t k = 0; k < h; ++k) {
+                quot[h + k] = shoup_quotient(roots[h + k]);
+                iquot[h + k] = shoup_quotient(iroots[h + k]);
+            }
+        }
+    }
+
+    static RootTable& get() {
+        thread_local RootTable table;
+        return table;
+    }
+};
+
+// a * w mod P with Shoup's precomputed quotient wq = floor(w 2^32 / P): one
+// high multiplication instead of a division; valid for a < 2^32, P < 2^31.
+template<std::uint32_t P>
+inline std::uint32_t mul_shoup(std::uint32_t a, std::uint32_t w, std::uint32_t wq) {
+    const std::uint32_t q = static_cast<std::uint32_t>((std::uint64_t(a) * wq) >> 32);
+    std::uint32_t r = a * w - q * P;  // in [0, 2P), computed modulo 2^32
+    return r >= P ? r - P : r;
+}
+
 // in-place iterative radix-2 transform; a.size() is a power of two
 template<std::uint32_t P, std::uint32_t G>
 void transform(std::vector<std::uint32_t>& a, bool inverse) {
@@ -50,25 +100,23 @@ void transform(std::vector<std::uint32_t>& a, bool inverse) {
         j ^= bit;
         if (i < j) std::swap(a[i], a[j]);
     }
-    std::vector<std::uint32_t> w;
-    for (std::size_t len = 2; len <= n; len <<= 1) {
-        std::uint32_t wl = power<P>(G, (P - 1) / len);
-        if (inverse) wl = power<P>(wl, P - 2);
-        const std::size_t half = len / 2;
-        w.resize(half);
-        w[0] = 1;
-        for (std::size_t k = 1; k < half; ++k) w[k] = mul<P>(w[k - 1], wl);
-        for (std::size_t i = 0; i < n; i += len)
+    auto& table = RootTable<P, G>::get();
+    table.ensure(n);
+    const std::uint32_t* w = inverse ? table.iroots.data() : table.roots.data();
+    const std::uint32_t* wq = inverse ? table.iquot.data() : table.quot.data();
+    for (std::size_t half = 1; half < n; half <<= 1) {
+        for (std::size_t i = 0; i < n; i += 2 * half)
             for (std::size_t k = 0; k < half; ++k) {
                 const std::uint32_t u = a[i + k];
-                const std::uint32_t v = mul<P>(a[i + k + half], w[k]);
+                const std::uint32_t v = mul_shoup<P>(a[i + k + half], w[half + k], wq[half + k]);
                 a[i + k] = u + v >= P ? u + v - P : u + v;
                 a[i + k + half] = u >= v ? u - v : u + P - v;
             }
     }
     if (inverse) {
         const std::uint32_t inv_n = power<P>(static_cast<std::uint32_t>(n % P), P - 2);
-        for (auto& x : a) x = mul<P>(x, inv_n);
+        const std::uint32_t inv_q = RootTable<P, G>::shoup_quotient(inv_n);
+        for (auto& x : a) x = mul_shoup<P>(x, inv_n, inv_q);
     }
 }
 
@@ -116,19 +164,32 @@ std::vector<Zmod<N>> mul_ntt(const std::vector<Zmod<N>>& a, const std::vector<Zm
     std::vector<std::uint32_t> ra(a.size()), rb(b.size());
     for (std::size_t i = 0; i < a.size(); ++i) ra[i] = static_cast<std::uint32_t>(a[i].value());
     for (std::size_t i = 0; i < b.size(); ++i) rb[i] = static_cast<std::uint32_t>(b[i].value());
+    // as few primes as the bound min(|a|, |b|) (N-1)^2 on the exact coefficients allows
+    using u128 = unsigned __int128;
+    const u128 bound = u128(std::min(a.size(), b.size())) * u128(N - 1) * u128(N - 1);
+    std::vector<Zmod<N>> r(result_size);
     const auto c1 = convolve<p1, generator>(ra, rb, length);
+    if (bound < p1) {
+        for (std::size_t i = 0; i < result_size; ++i) r[i] = Zmod<N>::from_raw(c1[i] % N);
+        return r;
+    }
     const auto c2 = convolve<p2, generator>(ra, rb, length);
-    const auto c3 = convolve<p3, generator>(ra, rb, length);
-
-    // Garner: x = v1 + v2 p1 + v3 p1 p2 with 0 <= v_i < p_i
+    // Garner: x = v1 + v2 p1 (+ v3 p1 p2) with 0 <= v_i < p_i
     constexpr std::uint32_t inv_p1_mod_p2 = power<p2>(p1 % p2, p2 - 2);
+    constexpr std::uint64_t p1_mod_n = p1 % N;
+    if (bound < u128(p1) * p2) {
+        for (std::size_t i = 0; i < result_size; ++i) {
+            const std::uint64_t v1 = c1[i];
+            const std::uint64_t v2 = (c2[i] + p2 - v1 % p2) % p2 * inv_p1_mod_p2 % p2;
+            r[i] = Zmod<N>::from_raw((v1 % N + v2 % N * p1_mod_n % N) % N);
+        }
+        return r;
+    }
+    const auto c3 = convolve<p3, generator>(ra, rb, length);
     constexpr std::uint32_t inv_p1p2_mod_p3 =
         power<p3>(static_cast<std::uint32_t>(std::uint64_t(p1) * p2 % p3), p3 - 2);
-    constexpr std::uint64_t p1_mod_n = p1 % N;
     constexpr std::uint64_t p1p2_mod_n = std::uint64_t(p1) * p2 % N;
     constexpr std::uint64_t p1_mod_p3 = p1 % p3;
-
-    std::vector<Zmod<N>> r(result_size);
     for (std::size_t i = 0; i < result_size; ++i) {
         const std::uint64_t v1 = c1[i];
         const std::uint64_t v2 = (c2[i] + p2 - v1 % p2) % p2 * inv_p1_mod_p2 % p2;

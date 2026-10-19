@@ -44,8 +44,8 @@ std::vector<R> mul_schoolbook(const std::vector<R>& a, const std::vector<R>& b);
 template<CommutativeRing R>
 std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, std::size_t threshold);
 
-inline constexpr std::size_t default_karatsuba_threshold = 16;  // chosen experimentally (coursework, ch. 4)
-inline constexpr std::size_t default_ntt_threshold = 64;        // shorter operand length from which NTT is used
+inline constexpr std::size_t default_karatsuba_threshold = 32;  // chosen experimentally (coursework, ch. 4)
+inline constexpr std::size_t default_ntt_threshold = 384;       // shorter operand length from which NTT is used (measured)
 
 // Multiplication of coefficient vectors with the algorithm chosen by the
 // coefficient ring and the length: NTT over Z_n for long operands, otherwise
