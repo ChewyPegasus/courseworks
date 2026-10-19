@@ -129,6 +129,10 @@ void division(std::string_view order) {
     for (int k = 0; k < 4; ++k) F.push_back(random_polynomial<P>(rng, 4, 6, 4));
     for (std::size_t t = 50; t <= 3200; t *= 2) {
         P f = random_polynomial<P>(rng, 4, t, 16);
+        ReductionStats st;
+        reduce(f, std::span<const P>(F), &st);
+        row("division", "steps", order, static_cast<long long>(st.reduction_steps), f.size(),
+            static_cast<double>(st.remainder_terms));
         row("division", "reduce", order, static_cast<long long>(F.size()), f.size(),
             measure([&] { return reduce(f, std::span<const P>(F)).size(); }));
         row("division", "divide", order, static_cast<long long>(F.size()), f.size(),

@@ -1,0 +1,27 @@
+\section{Кольца коэффициентов}
+
+\textbf{Целые и рациональные числа.} Коэффициенты многочленов над $\mathbb{Q}$ быстро растут (уже псевдоделение умножает делимое на $\LC(b)^{m-n+1}$, а в алгоритме Бухбергера рост числителей и знаменателей --- одна из главных составляющих стоимости~[1, 2]), поэтому 64-битные числа~[29] заменены типами произвольной точности Boost.Multiprecision~[21]:
+\begin{lstlisting}
+using Integer  = boost::multiprecision::number<
+    boost::multiprecision::cpp_int_backend<>, boost::multiprecision::et_off>;
+using Rational = boost::multiprecision::number<
+    boost::multiprecision::cpp_rational_backend, boost::multiprecision::et_off>;
+\end{lstlisting}
+Параметр \code{et\_off} отключает шаблоны выражений: по умолчанию \code{a + b} имеет тип <<отложенной суммы>>, что нарушает требование концепта \verb|{ a + b } -> std::same_as<T>| и делает опасным обобщённый код с \code{auto} (переменная хранит ссылки на временные объекты). С отключёнными шаблонами выражений числа Boost --- обычные регулярные типы, удовлетворяющие концептам без адаптеров. Для $\mathbb{Z}$ перенесены и усилены алгоритмы~[29]: тест Миллера--Рабина с двадцатью первыми простыми основаниями (детерминированный при $n < 3{,}3 \cdot 10^{24}$) вместо пробного деления и $\rho$-метод Полларда~[3] вместо перебора делителей; число $2^{127}-1$ распознаётся как простое, $600851475143 = 71 \cdot 839 \cdot 1471 \cdot 6857$.
+
+\textbf{Кольца вычетов.} \code{Zmod<N>} хранит вычет в 32 битах, а произведение вычисляет в 64 битах, поэтому $N < 2^{32}$ (ограничение записано в \code{requires}-условии шаблона). Категория вычисляется при компиляции:
+\begin{lstlisting}
+template<std::uint64_t N> requires (N >= 2 && N < (1ULL << 32))
+class Zmod {
+public:
+    using algebra_category = std::conditional_t<is_prime_constant(N), field_tag,
+                                                commutative_ring_tag>;
+    static constexpr bool is_field = is_prime_constant(N);
+    constexpr Zmod& operator/=(const Zmod& o) requires is_field { return *this *= o.inverse(); }
+    // ...
+};
+template<std::uint64_t P> requires (is_prime_constant(P)) using GFp = Zmod<P>;
+\end{lstlisting}
+Обратный элемент вычисляется расширенным алгоритмом Евклида (а не возведением в степень $p-2$, как в~[29]), что работает для любого обратимого элемента $\mathbb{Z}_n$; для необратимого бросается \code{std::domain\_error}. Все операции \code{constexpr}, поэтому равенство $3 \cdot 5 = 1$ в $GF(7)$ проверяется утверждением \code{static\_assert}.
+
+\textbf{Поле частных.} Шаблон \code{Fraction<D>} строит поле частных любого кольца с НОД и хранит дробь в каноническом виде: числитель и знаменатель взаимно просты, знаменатель нормализован (положительное число, приведённый многочлен). Нормализация выполняется обобщёнными \code{gcd}, \code{exact\_div} и \code{unit\_part}, поэтому один код даёт и $\mathrm{Frac}(\mathbb{Z}) = \mathbb{Q}$, и поле рациональных функций $\mathbb{Q}(x)$: дробь $(x^2 - 1)/(x+1)^2$ автоматически приводится к $(x - 1)/(x + 1)$. Поле $\mathbb{Q}(t)$ полезно как кольцо коэффициентов: \code{Polynomial<Fraction<UPoly<Rational>>>} --- это кольцо многочленов с параметром $\mathbb{Q}(t)[x_1,\dots,x_n]$, и алгоритмы деления и S-многочленов работают в нём без изменений (раздел~\ref{sec:generic}).

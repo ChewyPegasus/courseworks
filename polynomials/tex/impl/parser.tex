@@ -1,0 +1,21 @@
+\section{Кольцо многочленов как объект: имена переменных и разбор строк}
+
+Класс \code{PolynomialRing<R, Order, Monomial>} описывает кольцо $R[x_1, \dots, x_n]$ как объект: он хранит имена переменных, создаёт переменные, разбирает строки и печатает многочлены с этими именами. Структурное связывание C++17 вместе с функцией \code{vars<K>()} делает запись близкой к математической:
+\begin{lstlisting}
+PolynomialRing<Rational, Lex> R{"x", "y", "z"};
+auto [x, y, z] = R.vars<3>();
+auto f = 4*x*y*y*z + 4*z*z - 5*x*x*x + 7*x*x*z*z;
+auto g = R("4*x*y^2*z + 4*z^2 - 5*x^3 + 7*x^2*z^2");   // the same polynomial
+std::println("{}", R.to_string(f));   // -5*x^3 + 7*x^2*z^2 + 4*x*y^2*z + 4*z^2
+\end{lstlisting}
+
+Разбор выполняется методом рекурсивного спуска по грамматике
+\begin{align*}
+\mathit{expr} &\to [\,+ \mid -\,]\ \mathit{term}\ \{(+ \mid -)\ \mathit{term}\},\\
+\mathit{term} &\to \mathit{power}\ \{(* \mid /)\ \mathit{power} \mid \mathit{power}\},\\
+\mathit{power} &\to \mathit{primary}\ [\,\hat{}\ \mathit{integer}\,],\\
+\mathit{primary} &\to \mathit{integer} \mid \mathit{identifier} \mid (\ \mathit{expr}\ ) \mid -\ \mathit{power}.
+\end{align*}
+Вторая альтернатива правила для $\mathit{term}$ --- умножение без знака (\code{2x}, \code{3(x+y)}); идентификатором может быть любое имя переменной кольца, в том числе многобуквенное (\code{x1}, \code{alpha}). Каждое правило возвращает \code{std::expected<Polynomial, ParseError>}, и ошибка с позицией передаётся наверх без исключений.
+
+Главная особенность парсера --- обобщённость по кольцу коэффициентов. Целое число из строки преобразуется в элемент $R$ по схеме Горнера, $v := 10 v + d$, где $10$ и цифры $d$ отображаются в $R$ функцией \code{from\_int}. Поэтому одна и та же строка корректно читается над $\mathbb{Q}$, $\mathbb{Z}$, $GF(p)$ и над кольцом многочленов: например, в $GF(7)[x, y]$ строка \code{7*x + 8*y} даёт $y$, а в $\mathbb{Z}_6[x]$ произведение \code{2x * 3x} равно нулю. Деление допускается только на ненулевую константу и только если $R$ --- поле; это проверяется во время компиляции конструкцией \code{if constexpr (Field<R>)}, так что для $\mathbb{Z}[x, y]$ строка \code{x/2} даёт ошибку разбора <<division requires a coefficient field>>. Печать и разбор взаимно обратны; это проверяется тестом на случайных многочленах с рациональными коэффициентами.

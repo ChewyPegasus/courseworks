@@ -1,0 +1,86 @@
+\documentclass[a4paper,14pt]{extreport}
+
+\usepackage{cmap}
+\usepackage[T1,T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[figure,table]{totalcount}
+\usepackage{lastpage}
+\usepackage{hyperref}
+\usepackage{graphics}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{wrapfig}
+\graphicspath{ {images/} }
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.multipart}
+\usepackage{array}
+
+\hypersetup{unicode=true, hidelinks}
+
+\usepackage{graphicx}
+
+\usepackage{styles/bsumain}
+
+\usepackage{listings}
+\usepackage[usenames,dvipsnames]{xcolor}
+
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+	language=C++,
+	backgroundcolor=\color{backcolour},
+	commentstyle=\color{codegreen},
+	keywordstyle=\color{magenta},
+	numberstyle=\tiny\color{codegray},
+	stringstyle=\color{codepurple},
+	basicstyle=\ttfamily\scriptsize,
+	breakatwhitespace=false,
+	breaklines=true,
+	captionpos=b,
+	keepspaces=true,
+	aboveskip=6pt,
+	belowskip=6pt,
+	numbers=none,
+	numbersep=5pt,
+	showspaces=false,
+	showstringspaces=false,
+	showtabs=false,
+	tabsize=2
+}
+
+\lstset{style=mystyle}
+
+\newcommand*{\jobtitle}[1]{\gdef\@jobtitle{#1}}
+\newcommand{\quotes}[1]{``#1''}
+\newcommand{\code}[1]{\texttt{#1}}
+\DeclareMathOperator{\LT}{LT}
+\DeclareMathOperator{\LM}{LM}
+\DeclareMathOperator{\LC}{LC}
+\DeclareMathOperator{\multideg}{multideg}
+\DeclareMathOperator{\Res}{Res}
+\DeclareMathOperator{\cont}{cont}
+\DeclareMathOperator{\pp}{pp}
+\DeclareMathOperator{\lcm}{lcm}
+\DeclareMathOperator{\prem}{prem}
+
+\jobtitle{Разработка обобщённой библиотеки многочленов для компьютерной алгебры на основе С++20/23}
+
+\begin{document}
+
+\input{titlepage.tex}
+\setcounter{page}{2}
+\input{essay.tex}
+\input{contents.tex}
+\input{intro/introduction.tex}
+\input{theory/theory.tex}
+\input{algo/algorithms.tex}
+\input{impl/implementation.tex}
+\input{research/research.tex}
+\input{conclusions.tex}
+\input{literature.tex}
+\input{supplement.tex}
+
+\end{document}

@@ -1,0 +1,85 @@
+\chapter*{ПРИЛОЖЕНИЕ}
+\addcontentsline{toc}{chapter}{ПРИЛОЖЕНИЕ}
+
+В приложении приведены примеры использования библиотеки и инструкция по сборке. Исходный код библиотеки находится в каталоге \code{library} репозитория работы.
+
+\medskip\noindent\textbf{1. Сборка и запуск}\par
+
+Нужны CMake не ниже 3.20, Ninja и компилятор с поддержкой C++23 (проверено: clang 22). Зависимости (Boost.Multiprecision, Boost.Config, doctest) загружаются автоматически.
+\begin{lstlisting}
+cd library
+make build     # configure (clang++, Release) and build
+make test      # run unit tests
+make demo      # run the demonstration program
+make bench     # benchmarks -> bench/results/*.csv (needs Python with sympy)
+make plots     # figures and tables of chapter 4
+\end{lstlisting}
+
+\medskip\noindent\textbf{2. Многочлены над $\mathbb{Q}$: порядки и деление}\par
+
+\begin{lstlisting}
+#include "algebra/algebra.hpp"
+using namespace algebra;
+
+PolynomialRing<Rational, Lex> R{"x", "y", "z"};
+auto f = R("4*x*y^2*z + 4*z^2 - 5*x^3 + 7*x^2*z^2");
+std::println("{}", R.to_string(f));                  // lex order
+std::println("{}", f.with_order<GRevLex>().to_string(R.names()));
+std::println("coefficient of x^2 z^2: {}", f[2, 0, 2]);
+
+PolynomialRing<Rational, Lex> S{"x", "y"};
+auto [q, r] = divide(S("x^2*y + x*y^2 + y^2"), {S("x*y - 1"), S("y^2 - 1")});
+// q = {x + y, 1}, r = x + y + 1
+\end{lstlisting}
+
+\medskip\noindent\textbf{3. S-многочлены и критерий Бухбергера}\par
+
+\begin{lstlisting}
+PolynomialRing<Rational, GrLex> R{"x", "y"};
+auto F = R({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
+auto s = s_polynomial(F[0], F[1]);                   // -x^2
+bool gb = is_groebner_basis(std::span<const decltype(F)::value_type>(F));   // false
+auto G = R({"x^2", "x*y", "y^2 - 1/2*x"});           // reduced Groebner basis
+bool ok = is_groebner_basis(std::span<const decltype(G)::value_type>(G));   // true
+\end{lstlisting}
+
+\medskip\noindent\textbf{4. Конечные поля}\par
+
+\begin{lstlisting}
+using F5 = GFp<5>;
+using P = UPoly<F5>;
+P h = power(P::x(), 8) - P::one();                   // x^8 - 1
+auto fac = factorize<5>(h);
+// (x + 1)(x + 2)(x + 3)(x + 4)(x^2 + 2)(x^2 + 3)
+bool irr = is_irreducible<5>(P{F5(2), F5(1), F5(0), F5(1)});   // x^3 + x + 2: false
+
+PolynomialRing<GFp<7>> R7{"x", "y"};
+auto p = pow(R7("x + y"), 7);                        // x^7 + y^7 (Frobenius)
+\end{lstlisting}
+
+\medskip\noindent\textbf{5. Составные кольца}\par
+
+\begin{lstlisting}
+using RF = Fraction<UPoly<Rational>>;                // Q(t)
+using P  = Polynomial<RF, Lex>;                      // Q(t)[x, y]
+P x = P::variable(0), y = P::variable(1);
+RF t(UPoly<Rational>::x());
+auto s = s_polynomial(x*y - P(t), y*y - P(RF(1)));   // x - t*y
+
+PolynomialRing<Integer> Z{"x", "y"};                 // Z[x, y]
+auto res = resultant(Z("x^2 + y^2 - 1"), Z("y - x^2"), 0);   // (y^2 + y - 1)^2
+
+static_assert(EuclideanDomain<UPoly<Rational>>);     // Q[x]
+static_assert(GCDDomain<UPoly<Integer>> && !EuclideanDomain<UPoly<Integer>>);
+static_assert(Field<RF>);
+\end{lstlisting}
+
+\medskip\noindent\textbf{6. Группы, выведенные из колец}\par
+
+\begin{lstlisting}
+auto s3 = Permutation<3>::elements();
+center(s3).size();                                   // 1
+commutator_subgroup(s3).size();                      // 3 (A_3)
+element_order(CyclicGroup<6>(Zmod<6>(2)));           // 3: Z_6 = AdditiveGroupOf<Zmod<6>>
+element_order(MultiplicativeGroup<7>(GFp<7>(3)));    // 6: Z_7^* = UnitGroup<GFp<7>>
+\end{lstlisting}

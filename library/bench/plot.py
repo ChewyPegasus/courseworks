@@ -23,6 +23,7 @@ GRID = "#d9d8d4"
 
 plt.rcParams.update({
     "font.family": "DejaVu Sans",
+    "pdf.fonttype": 42,  # embed TrueType outlines instead of Type 3
     "font.size": 10,
     "axes.edgecolor": GRID,
     "axes.labelcolor": INK,
@@ -220,17 +221,20 @@ def main():
     draw(ax, data, "size", ["lex", "grlex", "grevlex"], "число термов делимого f")
     save(fig, img, "division.pdf")
 
+    # steps rows: param = reduction steps, time_ms = number of remainder terms
     body = []
     for n in sorted({r["size"] for r in series(rows, experiment="division")}):
         cells = [str(n)]
         for o in ["lex", "grlex", "grevlex"]:
-            for v in ["reduce", "divide"]:
-                s = series(rows, experiment="division", ring=o, variant=v, size=n)
-                cells.append(fmt(s[0]["time_ms"]) if s else "--")
+            st = series(rows, experiment="division", ring=o, variant="steps", size=n)
+            t = series(rows, experiment="division", ring=o, variant="reduce", size=n)
+            cells.append(str(st[0]["param"]) if st else "--")
+            cells.append(fmt(t[0]["time_ms"]) if t else "--")
+            cells.append(f"{1000.0 * t[0]['time_ms'] / st[0]['param']:.1f}" if st and t and st[0]["param"] else "--")
         body.append(cells)
     table(os.path.join(tab, "division.tex"),
-          ["термов $f$", "lex, ост.", "lex, полн.", "grlex, ост.", "grlex, полн.", "grevlex, ост.",
-           "grevlex, полн."], body, "|r|rr|rr|rr|")
+          ["термов $f$", "шагов", "мс", "мкс/шаг", "шагов", "мс", "мкс/шаг", "шагов", "мс", "мкс/шаг"], body,
+          "|r|rrr|rrr|rrr|")
 
 
 if __name__ == "__main__":
