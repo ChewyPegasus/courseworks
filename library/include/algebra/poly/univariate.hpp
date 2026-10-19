@@ -25,6 +25,7 @@
 #include "../core/concepts.hpp"
 #include "../core/format.hpp"
 #include "../rings/gcd.hpp"
+#include "ntt.hpp"
 
 namespace algebra {
 
@@ -44,6 +45,26 @@ template<CommutativeRing R>
 std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, std::size_t threshold);
 
 inline constexpr std::size_t default_karatsuba_threshold = 16;  // chosen experimentally (coursework, ch. 4)
+inline constexpr std::size_t default_ntt_threshold = 64;        // shorter operand length from which NTT is used
+
+namespace detail {
+template<typename T>
+inline constexpr bool is_zmod = false;
+template<std::uint64_t N>
+inline constexpr bool is_zmod<Zmod<N>> = true;
+} // namespace detail
+
+// Multiplication of coefficient vectors with the algorithm chosen by the
+// coefficient ring and the length: NTT over Z_n for long operands, otherwise
+// Karatsuba (which itself falls back to the schoolbook method).
+template<CommutativeRing R>
+std::vector<R> multiply_coefficients(const std::vector<R>& a, const std::vector<R>& b) {
+    if constexpr (detail::is_zmod<R>) {
+        if (std::min(a.size(), b.size()) >= default_ntt_threshold && ntt_applicable<R::modulus>(a.size(), b.size()))
+            return mul_ntt(a, b);
+    }
+    return mul_karatsuba(a, b, default_karatsuba_threshold);
+}
 
 template<CommutativeRing R>
 class UPoly {
@@ -98,7 +119,7 @@ public:
         return *this;
     }
     UPoly& operator*=(const UPoly& o) {
-        c_ = mul_karatsuba(c_, o.c_, default_karatsuba_threshold);
+        c_ = multiply_coefficients(c_, o.c_);
         trim();
         return *this;
     }

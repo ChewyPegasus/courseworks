@@ -57,6 +57,31 @@ TEST_CASE("Karatsuba agrees with the schoolbook method") {
     CHECK(mul_karatsuba(a.coeffs(), b.coeffs(), 8) == mul_schoolbook(a.coeffs(), b.coeffs()));
 }
 
+TEST_CASE_TEMPLATE("NTT multiplication agrees with the schoolbook method", F, GFp<5>, GFp<1000003>,
+                   Zmod<4294967291ULL>, Zmod<1000000>, Zmod<2>) {
+    std::mt19937_64 rng(5);
+    for (std::size_t n : {1u, 2u, 3u, 17u, 64u, 100u, 1000u}) {
+        for (std::size_t m : {1u, 5u, 64u, 333u, 2048u}) {
+            auto a = random_upoly<F>(rng, n - 1), b = random_upoly<F>(rng, m - 1);
+            REQUIRE(ntt_applicable<F::modulus>(a.size(), b.size()));
+            CHECK(mul_ntt(a.coeffs(), b.coeffs()) == mul_schoolbook(a.coeffs(), b.coeffs()));
+        }
+    }
+    // the dispatching operator agrees as well
+    auto a = random_upoly<F>(rng, 700), b = random_upoly<F>(rng, 500);
+    CHECK((a * b).coeffs() == mul_karatsuba(a.coeffs(), b.coeffs(), 16));
+}
+
+TEST_CASE("NTT applicability bound") {
+    // within the maximal transform length 2^23 the shorter operand has at most
+    // 2^22 coefficients, and 2^22 (2^32 - 5)^2 < p1 p2 p3 ~ 2^86.02: for every
+    // modulus below 2^32 only the transform length limits the NTT
+    CHECK(ntt_applicable<4294967291ULL>(std::size_t(1) << 22, std::size_t(1) << 22));
+    CHECK(ntt_applicable<1000003>(std::size_t(1) << 21, std::size_t(1) << 21));
+    CHECK_FALSE(ntt_applicable<1000003>(std::size_t(1) << 23, 2));  // transform too long
+    CHECK_FALSE(ntt_applicable<1000003>(0, 5));
+}
+
 TEST_CASE("division with remainder over a field") {
     std::mt19937_64 rng(2);
     for (int it = 0; it < 50; ++it) {

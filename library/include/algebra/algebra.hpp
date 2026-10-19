@@ -21,6 +21,7 @@
 #include "poly/division.hpp"
 #include "poly/geobucket.hpp"
 #include "poly/monomial.hpp"
+#include "poly/ntt.hpp"
 #include "poly/operations.hpp"
 #include "poly/order.hpp"
 #include "poly/packed_monomial.hpp"
