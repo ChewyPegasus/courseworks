@@ -73,13 +73,23 @@ TEST_CASE_TEMPLATE("NTT multiplication agrees with the schoolbook method", F, GF
 }
 
 TEST_CASE("NTT applicability bound") {
-    // within the maximal transform length 2^23 the shorter operand has at most
-    // 2^22 coefficients, and 2^22 (2^32 - 5)^2 < p1 p2 p3 ~ 2^86.02: for every
-    // modulus below 2^32 only the transform length limits the NTT
-    CHECK(ntt_applicable<4294967291ULL>(std::size_t(1) << 22, std::size_t(1) << 22));
-    CHECK(ntt_applicable<1000003>(std::size_t(1) << 21, std::size_t(1) << 21));
-    CHECK_FALSE(ntt_applicable<1000003>(std::size_t(1) << 23, 2));  // transform too long
+    // two primes below 2^62 give p1 p2 ~ 2^124, and 2^26 (2^32 - 5)^2 < 2^90:
+    // for every modulus below 2^32 only the transform length 2^27 limits the NTT
+    CHECK(ntt_applicable<4294967291ULL>(std::size_t(1) << 26, std::size_t(1) << 26));
+    CHECK(ntt_applicable<1000003>(std::size_t(1) << 25, std::size_t(1) << 25));
+    CHECK_FALSE(ntt_applicable<1000003>((std::size_t(1) << 27) + 1, 2));  // transform too long
     CHECK_FALSE(ntt_applicable<1000003>(0, 5));
+}
+
+TEST_CASE_TEMPLATE("NTT squaring and long products (one and two primes)", F, GFp<1000003>, Zmod<4294967291ULL>) {
+    std::mt19937_64 rng(8);
+    auto a = random_upoly<F>(rng, 3000), b = random_upoly<F>(rng, 2500);
+    const auto& ca = a.coeffs();
+    CHECK(mul_ntt(ca, ca) == mul_karatsuba(ca, ca, 32));   // the same vector: one forward transform
+    CHECK(mul_ntt(ca, b.coeffs()) == mul_karatsuba(ca, b.coeffs(), 32));
+    // all coefficients N - 1: the exact convolution reaches its bound min(n, m) (N - 1)^2
+    std::vector<F> ones(4000, F(-1));
+    CHECK(mul_ntt(ones, ones) == mul_karatsuba(ones, ones, 32));
 }
 
 TEST_CASE("division with remainder over a field") {

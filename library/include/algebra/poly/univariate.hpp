@@ -13,8 +13,10 @@
 //   otherwise           -> commutative ring.
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -45,7 +47,7 @@ template<CommutativeRing R>
 std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, std::size_t threshold);
 
 inline constexpr std::size_t default_karatsuba_threshold = 32;  // chosen experimentally (coursework, ch. 4)
-inline constexpr std::size_t default_ntt_threshold = 384;       // shorter operand length from which NTT is used (measured)
+inline constexpr std::size_t default_ntt_threshold = 512;       // shorter operand length from which NTT is used (measured)
 
 // Multiplication of coefficient vectors with the algorithm chosen by the
 // coefficient ring and the length: NTT over Z_n for long operands, otherwise
@@ -301,10 +303,51 @@ namespace detail {
 // Convolution r[k] = sum_{i+j=k} a[i] b[j] computed coefficient by coefficient,
 // so that every r[k] is one sum of products formed by an Accumulator (delayed
 // modular reduction for Zmod, 128-bit sums for small Integers).
+// Raw version (RawArithmetic, as the dense kernels of FLINT): the operands are
+// lifted to machine words, b is reversed, and r[k] becomes a dot product of two
+// contiguous ranges accumulated in the narrowest machine type that provably
+// holds the sum (|r[k]| <= max|a| max|b| min(n, m)); one reduction per
+// coefficient, no carry checks, and the loop is open to vectorization.
+template<typename R, typename Cell, typename Mul>
+void raw_convolution(const typename RawArithmetic<R>::lift_type* a, std::size_t n,
+                     const typename RawArithmetic<R>::lift_type* b_reversed, std::size_t m, Mul mul, std::vector<R>& r) {
+    for (std::size_t k = 0; k + 1 < n + m; ++k) {
+        const std::size_t lo = k + 1 > m ? k + 1 - m : 0;
+        const std::size_t hi = k < n - 1 ? k : n - 1;
+        // b[k - i] = b_reversed[m - 1 - k + i]
+        const auto* x = a + lo;
+        const auto* y = b_reversed + (m - 1 - k + lo);
+        Cell s = 0;
+        for (std::size_t t = 0; t <= hi - lo; ++t) s += mul(x[t], y[t]);
+        r.push_back(RawArithmetic<R>::lower(s));
+    }
+}
+
 template<CommutativeRing R>
 std::vector<R> convolution(const R* a, std::size_t n, const R* b, std::size_t m) {
     std::vector<R> r;
     r.reserve(n + m - 1);
+    if constexpr (HasRawArithmetic<R>) {
+        using Raw = RawArithmetic<R>;
+        using lift_t = typename Raw::lift_type;
+        if (std::all_of(a, a + n, Raw::liftable) && std::all_of(b, b + m, Raw::liftable)) {
+            thread_local std::vector<lift_t> la, lb;
+            la.resize(n);
+            lb.resize(m);
+            std::uint64_t ma = 0, mb = 0;
+            for (std::size_t i = 0; i < n; ++i) ma = std::max(ma, Raw::magnitude(la[i] = Raw::lift(a[i])));
+            for (std::size_t j = 0; j < m; ++j) mb = std::max(mb, Raw::magnitude(lb[m - 1 - j] = Raw::lift(b[j])));
+            const bound_t bound = sat_mul(sat_mul(ma, mb), std::min(n, m));
+            if (bound_fits(bound, Raw::narrow_bits)) {
+                raw_convolution<R, typename Raw::narrow_type>(la.data(), n, lb.data(), m, Raw::mul_narrow, r);
+                return r;
+            }
+            if (bound_fits(bound, Raw::wide_bits)) {
+                raw_convolution<R, typename Raw::wide_type>(la.data(), n, lb.data(), m, Raw::mul_wide, r);
+                return r;
+            }
+        }
+    }
     Accumulator<R> acc;
     for (std::size_t k = 0; k + 1 < n + m; ++k) {
         acc.reset();
@@ -350,8 +393,116 @@ std::vector<R> karatsuba_equal(const R* a, const R* b, std::size_t n, std::size_
 
 } // namespace detail
 
+namespace detail {
+
+// Karatsuba over machine integers W (int64 or __int128): exact integer
+// arithmetic on lifted coefficients, no reduction at all inside the
+// recursion. r receives the 2n - 1 coefficients of a * b; t is scratch
+// memory of at least karatsuba_scratch(n) words. The caller proves that no
+// value overflows W (the operands of level l are sums of 2^l coefficients).
+inline std::size_t karatsuba_scratch(std::size_t n) { return 4 * n + 128; }
+
+// Small = true: all operands are known to lie in [0, 2^32) (GF(p): sums of
+// non-negative residues), so the base case multiplies 32 x 32 -> 64 bits,
+// which vectorizes (SSE2 pmuludq) unlike a 64 x 64 bit multiplication.
+template<typename W, bool Small = false>
+void karatsuba_raw(const W* a, const W* b, std::size_t n, W* r, W* t, std::size_t threshold) {
+    if (n <= threshold) {
+        std::fill(r, r + 2 * n - 1, W(0));
+        for (std::size_t i = 0; i < n; ++i) {
+            W* row = r + i;
+            if constexpr (Small) {
+                const auto x = static_cast<std::uint32_t>(a[i]);
+                for (std::size_t j = 0; j < n; ++j)
+                    row[j] += static_cast<W>(std::uint64_t(x) * static_cast<std::uint32_t>(b[j]));
+            } else {
+                const W x = a[i];
+                for (std::size_t j = 0; j < n; ++j) row[j] += x * b[j];
+            }
+        }
+        return;
+    }
+    const std::size_t k = n / 2, h = n - k;  // low part k, high part h >= k
+    karatsuba_raw<W, Small>(a, b, k, r, t, threshold);                  // z0 -> r[0, 2k - 1)
+    r[2 * k - 1] = W(0);
+    karatsuba_raw<W, Small>(a + k, b + k, h, r + 2 * k, t, threshold);  // z2 -> r[2k, 2n - 1)
+    W* sa = t;
+    W* sb = t + h;
+    W* z1 = t + 2 * h;
+    for (std::size_t i = 0; i < h; ++i) {
+        sa[i] = a[k + i] + (i < k ? a[i] : W(0));
+        sb[i] = b[k + i] + (i < k ? b[i] : W(0));
+    }
+    karatsuba_raw<W, Small>(sa, sb, h, z1, t + 4 * h, threshold);       // (a0 + a1)(b0 + b1)
+    for (std::size_t i = 0; i + 1 < 2 * k; ++i) z1[i] -= r[i];
+    for (std::size_t i = 0; i + 1 < 2 * h; ++i) z1[i] -= r[2 * k + i];
+    for (std::size_t i = 0; i + 1 < 2 * h; ++i) r[k + i] += z1[i];
+}
+
+// a * b over W with lo the shorter operand; unbalanced operands are cut into
+// blocks of the shorter length.
+template<typename W, bool Small>
+std::vector<W> karatsuba_raw_blocks(const std::vector<W>& lo, const std::vector<W>& hi, std::size_t threshold) {
+    const std::size_t m = lo.size();
+    std::vector<W> r(lo.size() + hi.size() - 1, W(0)), block(m), part(2 * m - 1), scratch(karatsuba_scratch(m));
+    for (std::size_t start = 0; start < hi.size(); start += m) {
+        const std::size_t len = std::min(m, hi.size() - start);
+        std::fill(std::copy(hi.begin() + static_cast<std::ptrdiff_t>(start),
+                            hi.begin() + static_cast<std::ptrdiff_t>(start + len), block.begin()),
+                  block.end(), W(0));
+        karatsuba_raw<W, Small>(lo.data(), block.data(), m, part.data(), scratch.data(), threshold);
+        for (std::size_t i = 0; i < part.size() && start + i < r.size(); ++i) r[start + i] += part[i];
+    }
+    return r;
+}
+
+// Raw Karatsuba (RawArithmetic): lift once, multiply exactly in int64 or
+// __int128, lower once. The values of recursion level l are bounded by
+// 2^l max|a| max|b| m (the operands are sums of 2^l coefficients, the
+// products are sums of m / 2^l terms), so with L levels the bound
+// 2^(L+1) max|a| max|b| m proves that no intermediate value overflows.
+// Returns nullopt if the bound does not fit into __int128.
+template<CommutativeRing R>
+std::optional<std::vector<R>> mul_karatsuba_raw(const std::vector<R>& lo, const std::vector<R>& hi, std::size_t threshold) {
+    using Raw = RawArithmetic<R>;
+    if (!std::ranges::all_of(lo, Raw::liftable) || !std::ranges::all_of(hi, Raw::liftable)) return std::nullopt;
+    std::uint64_t ma = 0, mb = 0;
+    for (const auto& c : lo) ma = std::max(ma, Raw::magnitude(Raw::lift(c)));
+    for (const auto& c : hi) mb = std::max(mb, Raw::magnitude(Raw::lift(c)));
+    const std::size_t m = lo.size();
+    unsigned levels = 0;
+    for (std::size_t n = m; n > threshold; n = n - n / 2) ++levels;
+    const bound_t bound = sat_mul(sat_mul(sat_mul(ma, mb), m), bound_t(1) << (levels + 1));
+    // non-negative lifts (GF(p)) whose level-L sums stay below 2^32
+    const bool small = std::is_unsigned_v<typename Raw::lift_type> && std::bit_width(std::max(ma, mb)) + levels <= 32;
+    auto run = [&]<typename W>(std::type_identity<W>) {
+        std::vector<W> x, y;
+        x.reserve(lo.size());
+        y.reserve(hi.size());
+        for (const auto& c : lo) x.push_back(static_cast<W>(Raw::lift(c)));
+        for (const auto& c : hi) y.push_back(static_cast<W>(Raw::lift(c)));
+        const std::vector<W> z = small ? karatsuba_raw_blocks<W, true>(x, y, threshold)
+                                       : karatsuba_raw_blocks<W, false>(x, y, threshold);
+        std::vector<R> r;
+        r.reserve(z.size());
+        // the exact coefficients are lowered through the ring's own cell
+        // types (for Zmod they are non-negative, for Integer signed)
+        for (const W v : z) {
+            if constexpr (sizeof(W) == 8) r.push_back(Raw::lower(static_cast<typename Raw::narrow_type>(v)));
+            else r.push_back(Raw::lower(static_cast<typename Raw::wide_type>(v)));
+        }
+        return r;
+    };
+    if (bound_fits(bound, 63) && Raw::narrow_bits >= 63) return run(std::type_identity<std::int64_t>{});
+    if (bound_fits(bound, 127)) return run(std::type_identity<__int128>{});
+    return std::nullopt;
+}
+
+} // namespace detail
+
 // Karatsuba multiplication; unbalanced operands are cut into blocks of the
-// shorter length, short operands fall back to the schoolbook method.
+// shorter length, short operands fall back to the schoolbook method. Rings
+// with RawArithmetic run the whole recursion on machine integers.
 template<CommutativeRing R>
 std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, std::size_t threshold) {
     if (a.empty() || b.empty()) return {};
@@ -359,6 +510,9 @@ std::vector<R> mul_karatsuba(const std::vector<R>& a, const std::vector<R>& b, s
     const std::vector<R>& hi = a.size() <= b.size() ? b : a;
     const std::size_t m = lo.size();
     if (m <= threshold) return mul_schoolbook(a, b);
+    if constexpr (HasRawArithmetic<R>) {
+        if (auto r = detail::mul_karatsuba_raw(lo, hi, threshold)) return std::move(*r);
+    }
 
     std::vector<R> r(a.size() + b.size() - 1, zero<R>());
     std::vector<R> block(m);
