@@ -203,6 +203,69 @@ TEST_CASE("graph 3-colouring: K4 is not 3-colourable, C4 is") {
     CHECK_FALSE(C4.front().leading_monomial().is_one());
 }
 
+TEST_CASE("ModP: a prime field with a run-time modulus") {
+    ModP::Scope scope(7);
+    CHECK(ModP(3) * ModP(5) == ModP(1));
+    CHECK(ModP(3).inverse() == ModP(5));
+    CHECK(ModP(-1) == ModP(6));
+    {
+        ModP::Scope inner(2147483647);
+        CHECK((ModP(2147483646) + ModP(5)).value() == 4);
+    }
+    CHECK(ModP::current_modulus() == 7);
+    using P = Polynomial<ModP, GRevLex>;
+    const auto G = f4(cyclic<P>(4));
+    using Q = Polynomial<GFp<7>, GRevLex>;
+    const auto H = f4(cyclic<Q>(4));
+    REQUIRE(G.size() == H.size());
+    for (std::size_t i = 0; i < G.size(); ++i) {
+        REQUIRE(G[i].size() == H[i].size());
+        for (std::size_t k = 0; k < G[i].size(); ++k) {
+            CHECK(G[i].terms()[k].monomial == H[i].terms()[k].monomial);
+            CHECK(G[i].terms()[k].coefficient.value() == H[i].terms()[k].coefficient.value());
+        }
+    }
+}
+
+TEST_CASE("rational reconstruction") {
+    const Integer m = Integer(1000003) * Integer(1000033);
+    for (auto [a, b] : {std::pair{3LL, 7LL}, {-22LL, 9LL}, {1LL, 1LL}, {0LL, 1LL}, {-1000LL, 333LL}}) {
+        const Rational x{Integer(a), Integer(b)};
+        // u = a b^{-1} mod m
+        Integer u = (Integer(a) % m + m) % m;
+        Integer binv(1);
+        {
+            Integer r0 = m, r1 = Integer(b), t0(0), t1(1);
+            while (!is_zero(r1)) {
+                Integer q = r0 / r1;
+                Integer r2 = r0 - q * r1; r0 = r1; r1 = r2;
+                Integer t2 = t0 - q * t1; t0 = t1; t1 = t2;
+            }
+            binv = (t0 % m + m) % m;
+        }
+        u = u * binv % m;
+        Rational y;
+        REQUIRE(detail::rational_reconstruction(u, m, y));
+        CHECK(y == x);
+    }
+}
+
+TEST_CASE("multi-modular algorithm over Q agrees with the exact computation") {
+    using P = Polynomial<Rational, GRevLex>;
+    for (const auto& F : {katsura<P>(3), katsura<P>(4), cyclic<P>(5)}) {
+        ModularStats ms;
+        const auto G = groebner_modular(F, &ms);
+        CHECK(ms.verified);
+        CHECK(ms.primes >= 2);
+        CHECK(G == buchberger<UpdateGebauerMoller, SugarStrategy>(F));
+    }
+    // rational coefficients with large numerators and denominators
+    PolynomialRing<Rational, Lex> R{"x", "y", "z"};
+    using Q = decltype(R)::poly_type;
+    const auto F = R({"3/7*x^2 - 11/5*y*z + 1", "x*y - 13/17*z^2", "y^2 - 2/3*x + 5*z"});
+    CHECK(groebner_modular(F) == buchberger(F));
+}
+
 TEST_CASE("Agievich: UpdateEx on random systems over GF(2) with field equations") {
     using P = Polynomial<GFp<2>, GRevLex>;
     std::mt19937_64 rng(5);

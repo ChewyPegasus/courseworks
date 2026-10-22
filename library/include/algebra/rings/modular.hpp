@@ -39,6 +39,7 @@ public:
     static constexpr std::uint64_t characteristic = N;
     static constexpr std::uint64_t modulus = N;
     static constexpr bool is_field = is_prime_constant(N);
+    static constexpr std::uint64_t current_modulus() { return N; }   // as ModP (prime_field.hpp)
 
     constexpr Zmod() = default;
     constexpr Zmod(long long value) : value_(reduce(value)) {}

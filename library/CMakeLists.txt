@@ -62,6 +62,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
 endif()
 
 algebra_executable(bench_poly bench/bench_poly.cpp)
+algebra_executable(bench_groebner bench/bench_groebner.cpp)
 
 enable_testing()
 add_test(NAME tests COMMAND tests)

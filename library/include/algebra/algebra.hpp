@@ -16,6 +16,7 @@
 #include "rings/integer.hpp"
 #include "rings/integer_algorithms.hpp"
 #include "rings/modular.hpp"
+#include "rings/prime_field.hpp"
 
 #include "poly/concepts.hpp"
 #include "poly/division.hpp"
@@ -35,6 +36,7 @@
 #include "groebner/basis.hpp"
 #include "groebner/buchberger.hpp"
 #include "groebner/f4.hpp"
+#include "groebner/modular.hpp"
 #include "groebner/systems.hpp"
 
 #include "validation/validators.hpp"

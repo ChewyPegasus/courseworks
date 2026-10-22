@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -31,6 +30,7 @@
 
 #include "../poly/concepts.hpp"
 #include "../rings/modular.hpp"
+#include "../rings/prime_field.hpp"
 #include "basis.hpp"
 #include "buchberger.hpp"
 
@@ -64,16 +64,22 @@ template<typename K>
 std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vector<std::int64_t>& pivot_of,
                                    std::vector<SparseRow<K>>&& rows, std::size_t ncols) {
     std::vector<std::size_t> created;
-    if constexpr (detail::is_zmod<K>) {
-        constexpr std::uint64_t p = K::modulus;
-        // a product of residues is below p^2; this many of them fit into 64 bits
-        constexpr std::uint64_t safe = std::numeric_limits<std::uint64_t>::max() / ((p - 1) * (p - 1)) - 1;
+    bool word_path = false;
+    if constexpr (WordPrimeField<K>) word_path = K::current_modulus() < (std::uint64_t(1) << 31);
+    if (word_path) {
+      if constexpr (WordPrimeField<K>) {
+        // Residues p - v and the pivot entries are below p < 2^31, so a product
+        // is below 2^62. An entry is kept below 2^63: after an addition it is
+        // below 2^63 + 2^62, and if it reaches 2^63 a multiple of p close to
+        // 2^63 is subtracted (one comparison, no division per update).
+        const std::uint64_t p = K::current_modulus();
+        constexpr std::uint64_t half = std::uint64_t(1) << 63;
+        const std::uint64_t big = (half / p) * p;
         std::vector<std::uint64_t> acc(ncols, 0);
         for (auto& row : rows) {
             if (row.col.empty()) continue;
             const std::size_t first = row.col.front();
             for (std::size_t k = 0; k < row.col.size(); ++k) acc[row.col[k]] = row.val[k].value();
-            std::uint64_t adds = 0;
             for (std::size_t c = first; c < ncols; ++c) {
                 if (acc[c] == 0) continue;
                 const std::uint64_t v = acc[c] % p;
@@ -81,12 +87,10 @@ std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vecto
                 if (v == 0 || pivot_of[c] < 0) continue;
                 const auto& pv = pivots[static_cast<std::size_t>(pivot_of[c])];
                 const std::uint64_t m = p - v;       // acc -= v * pivot (pivot is monic)
-                if (adds + 1 >= safe) {               // keep the sums below 2^64
-                    for (std::size_t k = c; k < ncols; ++k) acc[k] %= p;
-                    adds = 0;
+                for (std::size_t k = 0; k < pv.col.size(); ++k) {
+                    std::uint64_t a = acc[pv.col[k]] + m * pv.val[k].value();
+                    acc[pv.col[k]] = a >= half ? a - big : a;
                 }
-                for (std::size_t k = 0; k < pv.col.size(); ++k) acc[pv.col[k]] += m * pv.val[k].value();
-                ++adds;
                 acc[c] = 0;
             }
             SparseRow<K> out;
@@ -105,6 +109,7 @@ std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vecto
             created.push_back(pivots.size());
             pivots.push_back(std::move(out));
         }
+      }
     } else {
         std::vector<K> acc(ncols, zero<K>());
         std::vector<char> nz(ncols, 0);
