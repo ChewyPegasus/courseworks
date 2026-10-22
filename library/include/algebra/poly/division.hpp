@@ -163,4 +163,9 @@ P top_reduce(const P& f, std::span<const P> divisors, ReductionStats* stats = nu
     return std::move(p).to_polynomial();
 }
 
+template<PolynomialOverField P>
+P top_reduce(const P& f, std::initializer_list<P> divisors) {
+    return top_reduce(f, std::span<const P>(divisors.begin(), divisors.size()));
+}
+
 } // namespace algebra

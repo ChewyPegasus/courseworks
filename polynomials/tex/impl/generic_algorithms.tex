@@ -1,7 +1,37 @@
-\section{Обобщённые алгоритмы деления, редукции и S-многочленов}
+\section{Деление и редукция}
 \label{sec:generic}
 
-Пункт задания об обобщённых алгоритмах S-многочленов и редукции реализован модулями \code{division} и \code{s\_polynomial}: все функции --- шаблоны, ограниченные концептом \code{PolynomialOverField}, и используют только его операции. Алгоритм деления раздела~1.5 записан один раз как шаблон над способом хранения делимого --- геобакетом (по умолчанию, раздел~\ref{sec:optimizations}) или одним массивом (\code{divide\_merging}):
+Пункт задания об обобщённых алгоритмах S-многочленов и редукции реализован модулями \code{division} и \code{s\_polynomial}. Все функции --- шаблоны, ограниченные концептом \code{PolynomialOverField}, и используют только его операции (раздел~\ref{sec:multivariate-impl}), поэтому одни и те же функции работают над $\mathbb{Q}$, $GF(p)$ и $\mathbb{Q}(t)$, с любым порядком и любым представлением мономов. Интерфейс модулей приведён в таблице~\ref{tab:generic-api}.
+
+\begin{table}[H]
+\centering
+\caption{Обобщённые алгоритмы библиотеки ($P$ --- тип многочлена над полем)}
+\label{tab:generic-api}
+\footnotesize
+\begin{tabular}{|p{5.5cm}|p{10.2cm}|}
+\hline
+\textbf{Функция} & \textbf{Результат} \\
+\hline
+\code{divide(f, F)} & частные $q_1, \dots, q_s$ и остаток $r = \overline{f}^{F}$ (алгоритм~\ref{alg:mv-division}) \\
+\hline
+\code{reduce(f, F)} & только остаток $\overline{f}^{F}$ --- нормальная форма, если $F$ --- базис Грёбнера \\
+\hline
+\code{top\_reduce(f, F)} & $f$ после редукции старших термов до первого неприводимого \\
+\hline
+\code{divide\_merging}, \code{reduce\_merging} & те же алгоритмы с делимым в одном массиве \\
+\hline
+\code{s\_polynomial(f, g)} & S-многочлен $S(f, g)$ \\
+\hline
+\code{leading\_monomials\_coprime(f, g)} & проверка первого критерия Бухбергера $\gcd(\LM(f), \LM(g)) = 1$ \\
+\hline
+\code{buchberger\_counterexample(G)} & пара $(i, j)$ с $\overline{S(g_i, g_j)}^{G} \ne 0$, если она есть \\
+\hline
+\code{is\_groebner\_basis(G)} & проверка критерия Бухбергера (теорема~\ref{thm:buchberger-criterion}) \\
+\hline
+\end{tabular}
+\end{table}
+
+Алгоритм деления~\ref{alg:mv-division} записан один раз как шаблон над способом хранения делимого \code{Dividend}. Это либо один упорядоченный массив (\code{divide\_merging}), либо геобакет Т.~Яна --- сумма <<корзин>> геометрически растущей ёмкости, в которой каждый терм участвует лишь в логарифмическом числе слияний (используется по умолчанию, так как в делении делимое обычно длинное, а делители короткие). От \code{Dividend} требуются три операции: найти старший терм, прибавить $c x^m g$ и снять старший терм. Цикл деления повторяет алгоритм~\ref{alg:mv-division} строка в строку:
 \begin{lstlisting}
 template<typename Dividend, PolynomialOverField P>
 P division_loop(Dividend p, std::span<const P> divisors,
@@ -26,9 +56,24 @@ P division_loop(Dividend p, std::span<const P> divisors,
     return P::from_sorted_terms(std::move(r));
 }
 \end{lstlisting}
-На этой основе \code{divide} возвращает частные и остаток, \code{reduce} --- нормальную форму $\overline{f}^F$, \code{top\_reduce} останавливается на первом неприводимом старшем терме; счётчик \code{ReductionStats} использован в главе~4. Корректность проверена на примерах~[1, гл.~2, \S~3] и свойственными тестами (тождество $f = \sum q_i f_i + r$, условие $\multideg(q_i f_i) \le \multideg(f)$, неделимость термов остатка).
+Функция \code{find\_divisor} возвращает \emph{наименьший} номер $i$ с $\LM(f_i) \mid \LM(p)$, как требует алгоритм, так что частные и остаток совпадают с вычисленными вручную в~[1]. Термы остатка снимаются со старшего и потому появляются в убывающем порядке; после разворота вектор уже упорядочен, и остаток строится без сортировки. Частные собираются так же. Счётчик \code{ReductionStats} подсчитывает шаги деления и шаги остатка.
 
-S-многочлен вычисляется двумя линейными проходами, и старшие термы сокращаются при слиянии:
+На этой основе \code{divide} возвращает частные и остаток, а \code{reduce} --- только остаток. \code{top\_reduce} выполняет шаги деления, пока старший терм делится на какой-либо $\LT(f_i)$, и останавливается на первом неприводимом старшем терме; такая редукция используется в алгоритме Бухбергера для быстрой проверки, обнуляется ли S-многочлен. Пример~\ref{ex:div2} воспроизводится так (результаты в комментариях получены запуском):
+\begin{lstlisting}
+PolynomialRing<Rational, Lex> R{"x", "y"};
+auto [q, r] = divide(R("x^2*y + x*y^2 + y^2"), {R("x*y - 1"), R("y^2 - 1")});
+// q = {x + y, 1}, r = x + y + 1
+auto r2 = reduce(R("x^2*y + x*y^2 + y^2"), {R("y^2 - 1"), R("x*y - 1")});
+// r2 = 2*x + 1 -- the remainder depends on the order of the divisors
+auto t = top_reduce(R("x^2*y + x*y^2 + y^2"), {R("x*y - 1"), R("y^2 - 1")});
+// t = x + y^2 + y -- LT(t) = x is not divisible by xy or y^2
+\end{lstlisting}
+
+Корректность деления проверена на примерах~[1, гл.~2, \S~3] и свойственными тестами на случайных многочленах над $GF(p)$ и $\mathbb{Q}$ во всех трёх порядках. Тесты проверяют тождество $f = \sum q_i f_i + r$, условие $\multideg(q_i f_i) \le \multideg(f)$, неделимость каждого терма остатка на $\LT(f_i)$ и совпадение результатов геобакета и слияния.
+
+\section{S-многочлены и критерий Бухбергера}
+
+S-многочлен вычисляется двумя линейными проходами: сначала $f$ умножается на терм, затем к результату прибавляется сдвинутый $g$, и старшие термы сокращаются при слиянии:
 \begin{lstlisting}
 template<PolynomialOverField P>
 P s_polynomial(const P& f, const P& g) {
@@ -42,4 +87,35 @@ P s_polynomial(const P& f, const P& g) {
     return s;
 }
 \end{lstlisting}
-На нём построены критерий Бухбергера \code{is\_groebner\_basis}, поиск пары с ненулевым остатком и критерий произведения. Тесты воспроизводят примеры~[1, гл.~2, \S\S~6--7] (S-многочлен $-x^3 y^3 + x^2 - \tfrac13 y^3$, скрученная кубика, набор $\{x^3 - 2xy, x^2y - 2y^2 + x\}$, не являющийся базисом Грёбнера, и его редуцированный базис $\{x^2, xy, y^2 - \tfrac12 x\}$), а над полем $\mathbb{Q}(t)$ для $f = xy - t$, $g = y^2 - 1$ библиотека получает $S(f, g) = x - ty$, хотя алгоритмы ничего не знают о дробях. Эти функции --- строительные блоки алгоритмов дипломной работы.
+Требование \code{PolynomialOverField} существенно: деление на $\LC(f)$ возможно только над полем, и вызов \code{s\_polynomial} для многочленов над $\mathbb{Z}$ или $\mathbb{Z}_6$ отвергается компилятором с сообщением о неудовлетворённом концепте.
+
+На S-многочленах построены проверка критерия Бухбергера и поиск <<свидетеля>> его нарушения:
+\begin{lstlisting}
+template<PolynomialOverField P>
+std::optional<std::pair<std::size_t, std::size_t>> buchberger_counterexample(std::span<const P> G) {
+    for (std::size_t i = 0; i < G.size(); ++i)
+        for (std::size_t j = i + 1; j < G.size(); ++j) {
+            if (G[i].is_zero() || G[j].is_zero()) continue;
+            if (!reduce(s_polynomial(G[i], G[j]), G).is_zero()) return std::pair{i, j};
+        }
+    return std::nullopt;
+}
+template<PolynomialOverField P>
+bool is_groebner_basis(std::span<const P> G) { return !buchberger_counterexample(G).has_value(); }
+\end{lstlisting}
+Функция \code{leading\_monomials\_coprime} проверяет первый критерий Бухбергера: при взаимно простых $\LM(f)$ и $\LM(g)$ остаток $S(f, g)$ от деления на $\{f, g\}$ равен нулю, и пару можно не рассматривать. Это утверждение проверено тестом на случайных многочленах над $GF(101)$.
+
+\textbf{Примеры.} Тесты воспроизводят примеры~[1, гл.~2, \S\S~6--7]: S-многочлен $-x^3 y^3 + x^2 - \tfrac13 y^3$; скрученную кубику, для которой $\{y - x^2, z - x^3\}$ --- базис Грёбнера, а задача о принадлежности решается делением ($y^3 - z^2 \in I$, $yz - x^5 \in I$, $y + z \notin I$ с нормальной формой $x^3 + x^2$); набор $\{x^3 - 2xy,\ x^2y - 2y^2 + x\}$, не являющийся базисом Грёбнера, и его редуцированный базис $\{x^2, xy, y^2 - \tfrac12 x\}$. Над полем $\mathbb{Q}(t)$ для $f = xy - t$, $g = y^2 - 1$ библиотека получает $S(f, g) = x - ty$, хотя алгоритмы ничего не знают о дробях.
+
+Из этих блоков без нового кода собирается простейший алгоритм Бухбергера~\ref{alg:buchberger}: пока критерий нарушен, остаток <<плохого>> S-многочлена добавляется к набору.
+\begin{lstlisting}
+PolynomialRing<Rational, GrLex> R{"x", "y"};
+using P = decltype(R)::poly_type;
+std::vector<P> G = R({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
+while (auto pair = buchberger_counterexample(std::span<const P>(G))) {
+    auto [i, j] = *pair;
+    G.push_back(reduce(s_polynomial(G[i], G[j]), std::span<const P>(G)));
+}
+// G.size() == 5: three polynomials are added, as in [1, ch. 2, par. 7]
+\end{lstlisting}
+Тест проверяет, что получен базис Грёбнера того же идеала, что и редуцированный базис $\{x^2, xy, y^2 - \tfrac12 x\}$. Такой цикл повторно редуцирует все пары на каждой итерации и потому неэффективен. Эффективные алгоритмы построения базисов Грёбнера --- критерии отбрасывания пар, стратегии выбора пар и матричный алгоритм F4 --- строятся из тех же функций и составляют предмет дипломной работы.

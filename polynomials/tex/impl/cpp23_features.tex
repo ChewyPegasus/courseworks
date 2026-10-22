@@ -1,6 +1,6 @@
 \section{Использованные возможности стандартов C++20 и C++23}
 
-Средства C++20/23~[17, 18], использованные в библиотеке, перечислены в таблице~\ref{tab:cpp}.
+Средства C++20/23~[10--12, 21], использованные в библиотеке, перечислены в таблице~\ref{tab:cpp}.
 
 \begin{table}[H]
 \centering
@@ -26,4 +26,16 @@
 \end{tabular}
 \end{table}
 
-Мономиальный порядок не имеет состояния, поэтому он оформлен как тип со статическим оператором вызова и статической функцией сравнения на диапазоне переменных $[lo, hi)$; из таких функций без дополнительного кода собирается блочный порядок \code{BlockOrder<K, O1, O2>}, а для упакованных мономов в <<родном>> порядке оператор сразу сравнивает машинные слова (раздел~\ref{sec:optimizations}).
+Мономиальный порядок не имеет состояния, поэтому он оформлен как тип со статическим оператором вызова и статической функцией сравнения на диапазоне переменных $[lo, hi)$; из таких функций без дополнительного кода собирается блочный порядок \code{BlockOrder<K, O1, O2>}, а для упакованных мономов в <<родном>> порядке оператор, выбирая путь через \code{if constexpr}, сразу сравнивает машинные слова:
+\begin{lstlisting}
+struct GRevLex {
+    static constexpr std::string_view name = "grevlex";
+    template<MonomialType M>
+    static constexpr std::strong_ordering compare(const M& a, const M& b, std::size_t lo, std::size_t hi);
+    template<MonomialType M>
+    static constexpr std::strong_ordering operator()(const M& a, const M& b) {
+        if constexpr (PackedFor<M, GRevLex>) return a.compare_packed(b);
+        else return compare(a, b, 0, detail::common_size(a, b));
+    }
+};
+\end{lstlisting}

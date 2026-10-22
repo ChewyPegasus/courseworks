@@ -51,6 +51,22 @@ TEST_CASE("{x^3 - 2xy, x^2y - 2y^2 + x} is not a Groebner basis (Cox, ch. 2, par
     CHECK(reduce(R("x^2"), std::span<const P>(G)).is_zero());
 }
 
+TEST_CASE("the simplest Buchberger completion from the building blocks") {
+    PolynomialRing<Rational, GrLex> R{"x", "y"};
+    using P = PolynomialRing<Rational, GrLex>::poly_type;
+    std::vector<P> G = R({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
+    while (auto pair = buchberger_counterexample(std::span<const P>(G))) {
+        auto [i, j] = *pair;
+        G.push_back(reduce(s_polynomial(G[i], G[j]), std::span<const P>(G)));
+    }
+    CHECK(G.size() == 5);
+    CHECK(is_groebner_basis(std::span<const P>(G)));
+    // the same ideal as the reduced basis {x^2, xy, y^2 - x/2}
+    std::vector<P> reduced = R({"x^2", "x*y", "y^2 - 1/2*x"});
+    for (const auto& g : G) CHECK(reduce(g, std::span<const P>(reduced)).is_zero());
+    for (const auto& g : reduced) CHECK(reduce(g, std::span<const P>(G)).is_zero());
+}
+
 TEST_CASE("product criterion: coprime leading monomials give zero remainder") {
     using P = Polynomial<GFp<101>, GRevLex>;
     std::mt19937_64 rng(31);
@@ -77,6 +93,17 @@ TEST_CASE("top reduction stops at an irreducible leading term") {
     CHECK(r == R("x + y + 1"));
     CHECK(st.reduction_steps == 3);
     CHECK(st.remainder_terms == 3);
+}
+
+TEST_CASE("division examples of the coursework text (Cox, ch. 2, par. 3)") {
+    PolynomialRing<Rational, Lex> R{"x", "y"};
+    auto [q, r] = divide(R("x^2*y + x*y^2 + y^2"), {R("x*y - 1"), R("y^2 - 1")});
+    REQUIRE(q.size() == 2);
+    CHECK(q[0] == R("x + y"));
+    CHECK(q[1] == R("1"));
+    CHECK(r == R("x + y + 1"));
+    CHECK(reduce(R("x^2*y + x*y^2 + y^2"), {R("y^2 - 1"), R("x*y - 1")}) == R("2*x + 1"));
+    CHECK(top_reduce(R("x^2*y + x*y^2 + y^2"), {R("x*y - 1"), R("y^2 - 1")}) == R("x + y^2 + y"));
 }
 
 TEST_CASE("generic algorithms accept other coefficient fields") {

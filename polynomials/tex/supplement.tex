@@ -6,8 +6,7 @@
 cd library
 make build     # configure (clang++, Release) and build
 make test      # unit tests
-make bench     # benchmarks -> bench/results/*.csv (Python with sympy and python-flint)
-make plots     # figures and tables of chapter 4
+make demo      # demonstration program
 \end{lstlisting}
 
 Примеры использования (результаты в комментариях получены запуском):
@@ -24,16 +23,12 @@ auto F = R({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
 auto s = s_polynomial(F[0], F[1]);                                          // -x^2
 bool gb = is_groebner_basis(std::span<const decltype(F)::value_type>(F));   // false
 
-using P = UPoly<GFp<5>>;
-auto fac = factorize<5>(power(P::x(), 8) - P::one());
-// (x + 1)(x + 2)(x + 3)(x + 4)(x^2 + 2)(x^2 + 3)
+PolynomialRing<GFp<7>, GRevLex> T{"x", "y"};
+auto p = T("7*x + 8*y");                                                    // y
+auto c = pow(T("x + y"), 7);                                                // x^7 + y^7
 
-using Fast = Polynomial<GFp<1000003>, GRevLex, PackedMonomial<4, GRevLex, 12>>;
-Fast t = Fast::one();
-for (std::size_t i = 0; i < 4; ++i) t += Fast::variable(i);
-Fast f = pow(t, 12), h = f * (f + Fast::one());   // Fateman's test: chunked dense array (1.2 ms, chapter 4)
-
-static_assert(EuclideanDomain<UPoly<Rational>>);                              // Q[x]
+static_assert(Field<GFp<7>> && !Field<Zmod<6>>);                            // GF(7), Z_6
+static_assert(EuclideanDomain<UPoly<Rational>>);                            // Q[x]
 static_assert(GCDDomain<UPoly<Integer>> && !EuclideanDomain<UPoly<Integer>>); // Z[x]
-static_assert(Field<Fraction<UPoly<Rational>>>);                              // Q(x)
+static_assert(Field<Fraction<UPoly<Rational>>>);                            // Q(x)
 \end{lstlisting}
