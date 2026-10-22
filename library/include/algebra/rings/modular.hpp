@@ -176,6 +176,9 @@ public:
     void add_mul(const Zmod<N>& a, const Zmod<N>& b) { add_raw(a.value() * b.value()); }
     void add(const Zmod<N>& a) { add_raw(a.value()); }
     Zmod<N> value() const {
+        // no carry (always for short sums, e.g. one product per monomial in
+        // sparse multiplication): a single reduction
+        if (carries_ == 0) return Zmod<N>::from_raw(lo_ % N);
         // 2^64 mod N; (carries mod N) * (2^64 mod N) < N^2 < 2^64
         constexpr std::uint64_t two64 = (~std::uint64_t(0) % N + 1) % N;
         return Zmod<N>::from_raw(((carries_ % N) * two64 % N + lo_ % N) % N);

@@ -946,7 +946,11 @@ public:
             for (std::size_t k = heap.size() - 1; k > target; k = (k - 1) / 2) heap[k] = std::move(heap[(k - 1) / 2]);
             heap[target] = Node{std::move(m), i};
         };
-        // remove the root (sift the last node down from the root)
+        // remove the root (Floyd): the hole left by the root moves down to a
+        // leaf along the larger children (one comparison per level), then the
+        // last node is placed into the hole and sifted up, which usually
+        // stops after a level or two. The choice of the larger child is
+        // unpredictable, so it is computed without a branch (child += cmp).
         auto pop_root = [&]() {
             Node top = std::move(heap.front());
             if (heap.size() == 1) {
@@ -955,19 +959,24 @@ public:
             }
             Node last = std::move(heap.back());
             heap.pop_back();
-            {
-                std::size_t k = 0;
-                const std::size_t n = heap.size();
-                while (true) {
-                    std::size_t child = 2 * k + 1;
-                    if (child >= n) break;
-                    if (child + 1 < n && O{}(heap[child + 1].monomial, heap[child].monomial) > 0) ++child;
-                    if (O{}(heap[child].monomial, last.monomial) <= 0) break;
-                    heap[k] = std::move(heap[child]);
-                    k = child;
-                }
-                heap[k] = std::move(last);
+            const std::size_t n = heap.size();
+            std::size_t hole = 0;
+            for (std::size_t child = 1; child + 1 < n; child = 2 * hole + 1) {
+                child += static_cast<std::size_t>(O{}(heap[child + 1].monomial, heap[child].monomial) > 0);
+                heap[hole] = std::move(heap[child]);
+                hole = child;
             }
+            if (2 * hole + 1 < n) {  // a single child at the bottom
+                heap[hole] = std::move(heap[2 * hole + 1]);
+                hole = 2 * hole + 1;
+            }
+            while (hole > 0) {
+                const std::size_t parent = (hole - 1) / 2;
+                if (O{}(heap[parent].monomial, last.monomial) >= 0) break;
+                heap[hole] = std::move(heap[parent]);
+                hole = parent;
+            }
+            heap[hole] = std::move(last);
             return top;
         };
 
