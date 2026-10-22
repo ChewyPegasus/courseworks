@@ -31,7 +31,7 @@ auto fac = factorize<5>(power(P::x(), 8) - P::one());
 using Fast = Polynomial<GFp<1000003>, GRevLex, PackedMonomial<4, GRevLex, 12>>;
 Fast t = Fast::one();
 for (std::size_t i = 0; i < 4; ++i) t += Fast::variable(i);
-Fast f = pow(t, 12), h = f * (f + Fast::one());   // Fateman's test: dense array (median 3.1 ms, chapter 4)
+Fast f = pow(t, 12), h = f * (f + Fast::one());   // Fateman's test: chunked dense array (1.2 ms, chapter 4)
 
 static_assert(EuclideanDomain<UPoly<Rational>>);                              // Q[x]
 static_assert(GCDDomain<UPoly<Integer>> && !EuclideanDomain<UPoly<Integer>>); // Z[x]

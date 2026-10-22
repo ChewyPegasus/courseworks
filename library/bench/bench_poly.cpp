@@ -248,6 +248,7 @@ void fateman_algorithms() {
             {"heap", "GF(p)", n, [&] { return P::multiply_heap(f, g).size(); }},
             {"chained", "GF(p)", n, [&] { return P::multiply_chained(f, g).size(); }},
             {"array", "GF(p)", n, [&] { return P::multiply_array(f, g, 1u << 22)->size(); }},
+            {"chunked", "GF(p)", n, [&] { return P::multiply_array_chunked(f, g, std::size_t(1) << 30)->size(); }},
         });
     }
 }

@@ -52,6 +52,21 @@ def load(path):
     return rows
 
 
+def key_of(r):
+    return (r["experiment"], r["variant"], r["ring"], r["param"], r["size"])
+
+
+def min_of_runs(first, second):
+    other = {key_of(r): r["time_ms"] for r in second}
+    out = []
+    for r in first:
+        r = dict(r)
+        if r["variant"] not in ("steps", "cost") and key_of(r) in other:
+            r["time_ms"] = min(r["time_ms"], other[key_of(r)])
+        out.append(r)
+    return out
+
+
 def series(rows, **filt):
     return [r for r in rows if all(r[k] == v for k, v in filt.items())]
 
@@ -113,8 +128,13 @@ def main():
     tab = os.path.join(tex, "tables")
     os.makedirs(img, exist_ok=True)
     os.makedirs(tab, exist_ok=True)
-    rows = load(os.path.join(results, "bench_poly.csv"))
-    ref = load(os.path.join(results, "reference.csv"))
+    # The library and the references (FLINT, SymPy) are run alternately twice;
+    # the CPU frequency drifts only downwards (throttling), so the minimum of
+    # the two runs is taken for every point. The spread between the runs is
+    # reported separately (noise.tex).
+    run1 = load(os.path.join(results, "bench_poly.csv"))
+    rows = min_of_runs(run1, load(os.path.join(results, "bench_poly_run2.csv")))
+    ref = min_of_runs(load(os.path.join(results, "reference.csv")), load(os.path.join(results, "reference_run2.csv")))
 
     # ---- univariate multiplication ------------------------------------------------
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8))
@@ -182,8 +202,8 @@ def main():
     table(os.path.join(tab, "accum.tex"), ["операция", "сразу, мс", "отложенно, мс", "ускорение"], body, "|l|rr|r|")
 
     # ---- multivariate algorithms (dense) -----------------------------------------------
-    algos = ["merge", "sort", "heap", "chained", "array"]
-    names = ["слияние", "сортировка", "куча", "куча с цепочками", "массив"]
+    algos = ["merge", "sort", "heap", "chained", "array", "chunked"]
+    names = ["слияние", "сортировка", "куча", "куча с цепочками", "массив-ящик", "массив по степеням"]
     fig, ax = plt.subplots(figsize=(6.6, 4.1))
     plot_lines(ax, [series(rows, experiment="fateman", variant=v) for v in algos], names, "param",
                "степень n в тесте Фейтмана")
@@ -192,23 +212,45 @@ def main():
     for n in sorted({r["param"] for r in series(rows, experiment="fateman")}):
         size = series(rows, experiment="fateman", param=n)[0]["size"]
         body.append([str(n), str(size)] + [fmt(one(rows, experiment="fateman", variant=v, param=n)) for v in algos])
-    table(os.path.join(tab, "fateman.tex"), ["$n$", "термов $f$", "слияние", "сорт.", "куча", "цепочки", "массив"],
-          body, "|r|r|rrrrr|")
+    table(os.path.join(tab, "fateman.tex"),
+          ["$n$", "термов $f$", "слияние", "сорт.", "куча", "цепочки", "ящик", "по степ."], body, "|r|r|rrrrrr|")
 
-    # density
+    # box array against the chunked array
+    body = []
+    for n in sorted({r["param"] for r in series(rows, experiment="chunked")}):
+        g = lambda v, rg: one(rows, experiment="chunked", variant=v, ring=rg, param=n)
+        size = series(rows, experiment="chunked", param=n)[0]["size"]
+        body.append([str(n), str(size), fmt(g("box", "GF(p)")), fmt(g("chunked", "GF(p)")),
+                     ratio(g("box", "GF(p)"), g("chunked", "GF(p)")), fmt(g("box", "Z")), fmt(g("chunked", "Z")),
+                     ratio(g("box", "Z"), g("chunked", "Z")), fmt(g("chunked-grlex", "GF(p)")),
+                     fmt(g("chunked-lex", "GF(p)"))])
+    table(os.path.join(tab, "chunked.tex"),
+          ["$n$", "термов $f$", "ящик", "по степ.", "ускор.", "ящик", "по степ.", "ускор.", "grlex", "lex"], body,
+          "|r|r|rrr|rrr|rr|")
+
+    # density: x = work of the chunked array (array size + visited cells) / nm
+    cost = {r["param"]: r["time_ms"] for r in series(rows, experiment="density", variant="cost")}
     fig, ax = plt.subplots(figsize=(6.6, 4.0))
-    for i, (v, label) in enumerate([("array", "массив"), ("chained", "куча с цепочками")]):
-        s = series(rows, experiment="density", variant=v)
-        ax.plot([r["param"] / 100.0 for r in s], [r["time_ms"] for r in s], color=COLORS[i + 3], marker=MARKERS[i + 3],
+    for i, (v, label) in enumerate([("array", "массив-ящик"), ("chunked", "массив по степеням"),
+                                    ("chained", "куча с цепочками")]):
+        s = [r for r in series(rows, experiment="density", variant=v) if r["param"] in cost]
+        ax.plot([cost[r["param"]] for r in s], [r["time_ms"] for r in s], color=COLORS[i + 3], marker=MARKERS[i + 3],
                 label=label)
-    ax.axvline(5, color=INK, linestyle=":", linewidth=1)
+    ax.axvline(10, color=INK, linestyle=":", linewidth=1)
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.invert_xaxis()
-    ax.set_xlabel("отношение числа ячеек массива к числу произведений nm")
+    ax.set_xlabel("работа массива по степеням / число произведений nm")
     ax.set_ylabel("время, мс")
     ax.legend()
     save(fig, img, "density.pdf")
+    body = []
+    for r in series(rows, experiment="density", variant="cost"):
+        g = lambda v: one(rows, experiment="density", variant=v, param=r["param"])
+        body.append([str(r["size"]), f"{r['param'] / 100:.1f}", f"{r['time_ms']:.2f}", fmt(g("array")),
+                     fmt(g("chunked")), fmt(g("chained"))])
+    table(os.path.join(tab, "density.tex"),
+          ["термов", "ячеек ящика$/nm$", "работа$/nm$", "ящик", "по степ.", "цепочки"], body, "|r|rr|rrr|")
 
     # ---- sparse ---------------------------------------------------------------------
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.9))
@@ -337,10 +379,11 @@ def main():
     # ---- run-to-run spread -------------------------------------------------------------
     run2 = load(os.path.join(results, "bench_poly_run2.csv"))
     if run2:
-        key = lambda r: (r["experiment"], r["variant"], r["ring"], r["param"], r["size"])
-        second = {key(r): r["time_ms"] for r in run2 if r["variant"] != "steps"}
-        ratios = sorted(abs(second[key(r)] / r["time_ms"] - 1.0) for r in rows
-                        if r["variant"] != "steps" and key(r) in second and r["time_ms"] >= 1.0)
+        key = key_of
+        timed = lambda r: r["variant"] not in ("steps", "cost")
+        second = {key(r): r["time_ms"] for r in run2 if timed(r)}
+        ratios = sorted(abs(second[key(r)] / r["time_ms"] - 1.0) for r in run1
+                        if timed(r) and key(r) in second and r["time_ms"] >= 1.0)
         q = lambda p: ratios[min(len(ratios) - 1, int(p * len(ratios)))]
         with open(os.path.join(tab, "noise.tex"), "w", encoding="utf-8") as f:
             f.write("\\begin{tabular}{|l|r|}\n\\hline\n")

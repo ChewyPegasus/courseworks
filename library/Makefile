@@ -30,8 +30,9 @@ test: build
 
 bench: build
 	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly.csv
-	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly_run2.csv
 	$(PYTHON) -I bench/reference_bench.py > bench/results/reference.csv
+	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly_run2.csv
+	$(PYTHON) -I bench/reference_bench.py > bench/results/reference_run2.csv
 
 plots:
 	$(PYTHON) -I bench/plot.py bench/results $(TEX_DIR)
