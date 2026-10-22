@@ -1,0 +1,219 @@
+// Tests of the Groebner basis algorithms: the classic and improved Buchberger
+// algorithms with all update procedures and strategies, F4, and applications.
+// Every algorithm must return the same reduced Groebner basis.
+
+#include <doctest/doctest.h>
+
+#include <random>
+#include <vector>
+
+#include "algebra/algebra.hpp"
+#include "algebra/poly/random.hpp"
+
+using namespace algebra;
+
+namespace {
+
+// every combination of the improved algorithm, the classic algorithm and F4
+template<typename P>
+std::vector<std::vector<P>> all_bases(const std::vector<P>& F, bool with_classic = true) {
+    std::vector<std::vector<P>> out;
+    if (with_classic) out.push_back(buchberger_classic(F));
+    out.push_back(buchberger<UpdateAll, NormalStrategy>(F));
+    out.push_back(buchberger<UpdateBuchbergerCriteria, NormalStrategy>(F));
+    out.push_back(buchberger<UpdateGebauerMoller, NormalStrategy>(F));
+    out.push_back(buchberger<UpdateEx, NormalStrategy>(F));
+    out.push_back(buchberger<UpdateAll, SugarStrategy>(F));
+    out.push_back(buchberger<UpdateBuchbergerCriteria, SugarStrategy>(F));
+    out.push_back(buchberger<UpdateGebauerMoller, SugarStrategy>(F));
+    out.push_back(buchberger<UpdateEx, SugarStrategy>(F));
+    out.push_back(f4(F));
+    return out;
+}
+
+template<typename P>
+void check_all_agree(const std::vector<P>& F, bool with_classic = true) {
+    const auto bases = all_bases(F, with_classic);
+    const auto& G = bases.front();
+    CHECK(is_reduced_groebner_basis(std::span<const P>(G)));
+    for (const P& f : F) CHECK(reduce(f, std::span<const P>(G)).is_zero());
+    for (std::size_t k = 1; k < bases.size(); ++k) CHECK(bases[k] == G);
+}
+
+}  // namespace
+
+TEST_SUITE("groebner") {
+
+TEST_CASE("reduced basis of {x^3 - 2xy, x^2y - 2y^2 + x} (Cox, ch. 2, par. 7)") {
+    PolynomialRing<Rational, GrLex> R{"x", "y"};
+    using P = decltype(R)::poly_type;
+    const std::vector<P> F = R({"x^3 - 2*x*y", "x^2*y - 2*y^2 + x"});
+    const std::vector<P> expected = R({"y^2 - 1/2*x", "x*y", "x^2"});   // ascending leading monomials
+    for (const auto& G : all_bases(F)) CHECK(G == expected);
+}
+
+TEST_CASE("twisted cubic and the ideal (1)") {
+    PolynomialRing<Rational, Lex> R{"y", "z", "x"};
+    using P = decltype(R)::poly_type;
+    const std::vector<P> F = R({"y - x^2", "z - x^3"});
+    for (const auto& G : all_bases(F)) CHECK(G == R({"z - x^3", "y - x^2"}));
+    const std::vector<P> unit = R({"x*y - 1", "x"});
+    for (const auto& G : all_bases(unit)) CHECK(G == R({"1"}));
+    CHECK(f4(std::vector<P>{}).empty());
+    CHECK(buchberger(std::vector<P>{R("0")}).empty());
+}
+
+TEST_CASE_TEMPLATE("all algorithms agree on random systems", P, Polynomial<GFp<32003>, GRevLex>,
+                   Polynomial<GFp<32003>, Lex>, Polynomial<Rational, GrLex>, Polynomial<GFp<2>, GRevLex>,
+                   Polynomial<GFp<101>, GRevLex, StaticMonomial<3>>,
+                   Polynomial<GFp<32003>, GRevLex, PackedMonomial<3, GRevLex, 16>>) {
+    std::mt19937_64 rng(2027);
+    for (int it = 0; it < 12; ++it) {
+        std::vector<P> F;
+        const std::size_t count = 2 + it % 3;
+        for (std::size_t k = 0; k < count; ++k)
+            F.push_back(random_polynomial<P>(rng, 3, 2 + (it + k) % 4, 3, RandomCoefficient<typename P::coefficient_type>{9}));
+        check_all_agree(F);
+    }
+}
+
+TEST_CASE("cyclic and Katsura systems: agreement and the number of solutions") {
+    using P = Polynomial<GFp<32003>, GRevLex>;
+    for (std::size_t n : {3u, 4u}) check_all_agree(cyclic<P>(n), false);
+    for (std::size_t n : {2u, 3u}) check_all_agree(katsura<P>(n), false);
+    // Katsura-n has 2^n solutions, cyclic-5 has 70
+    for (std::size_t n : {2u, 3u, 4u}) {
+        const auto G = f4(katsura<P>(n));
+        CHECK(is_zero_dimensional(std::span<const P>(G), n + 1));
+        CHECK(quotient_dimension(std::span<const P>(G), n + 1) == (std::size_t(1) << n));
+    }
+    const auto C5 = f4(cyclic<P>(5));
+    CHECK(quotient_dimension(std::span<const P>(C5), 5) == 70);
+    CHECK(buchberger<UpdateEx, SugarStrategy>(cyclic<P>(5)) == C5);
+    CHECK(buchberger<UpdateGebauerMoller, SugarStrategy>(cyclic<P>(5)) == C5);
+    // cyclic-4 has infinitely many solutions
+    const auto C4 = f4(cyclic<P>(4));
+    CHECK_FALSE(is_zero_dimensional(std::span<const P>(C4), 4));
+}
+
+TEST_CASE("Katsura-3 over Q agrees with GF(p)") {
+    using PQ = Polynomial<Rational, GRevLex>;
+    check_all_agree(katsura<PQ>(3), false);
+    const auto G = f4(katsura<PQ>(3));
+    CHECK(quotient_dimension(std::span<const PQ>(G), 4) == 8);
+}
+
+TEST_CASE("criteria save work") {
+    using P = Polynomial<GFp<32003>, GRevLex>;
+    const auto F = katsura<P>(3);
+    GroebnerStats all, gm, ex, classic;
+    const auto G1 = buchberger<UpdateAll>(F, &all);
+    const auto G2 = buchberger<UpdateGebauerMoller>(F, &gm);
+    const auto G3 = buchberger<UpdateEx>(F, &ex);
+    CHECK(G1 == G2);
+    CHECK(G1 == G3);
+    CHECK(gm.pairs_reduced < all.pairs_reduced);
+    CHECK(ex.pairs_reduced < all.pairs_reduced);
+    CHECK(all.zero_reductions > gm.zero_reductions);
+    // the classic algorithm treats every pair again in every round (Katsura-2 only:
+    // already on Katsura-3 it takes minutes)
+    const auto F2 = katsura<P>(2);
+    GroebnerStats all2;
+    CHECK(buchberger_classic(F2, &classic) == buchberger<UpdateAll>(F2, &all2));
+    CHECK(all2.pairs_reduced < classic.pairs_reduced);
+    F4Stats fs;
+    CHECK(f4(F, &fs) == G1);
+    CHECK(fs.matrices > 0);
+    CHECK(fs.rows >= fs.reducer_rows);
+}
+
+TEST_CASE("ideal membership, elimination, implicitization") {
+    // the twisted cubic (t, t^2, t^3): eliminate t
+    PolynomialRing<Rational, Lex> R{"t", "x", "y", "z"};
+    using P = decltype(R)::poly_type;
+    const auto G = buchberger(R({"x - t", "y - t^2", "z - t^3"}));
+    const auto E = eliminate(std::span<const P>(G), 1);
+    CHECK(E == R({"y^3 - z^2", "x*z - y^2", "x*y - z", "x^2 - y"}));
+    CHECK(ideal_member(R("x^3 - z"), std::span<const P>(G)));
+    CHECK_FALSE(ideal_member(R("x^3 - y"), std::span<const P>(G)));
+}
+
+TEST_CASE("solving zero-dimensional systems over Q and GF(p)") {
+    PolynomialRing<Rational, Lex> R{"x", "y"};
+    using P = decltype(R)::poly_type;
+    const auto G = buchberger(R({"x^2 + y^2 - 5", "x - y - 1"}));
+    const auto sols = solve_triangular(std::span<const P>(G), 2, rational_roots);
+    REQUIRE(sols.size() == 2);
+    for (const auto& s : sols) {
+        CHECK(s[0] * s[0] + s[1] * s[1] == Rational(5));
+        CHECK(s[0] - s[1] == Rational(1));
+    }
+    // over GF(7): x^2 + y^2 = 1, x = 2y has the solutions with 5 y^2 = 1, y^2 = 3: none;
+    // x^2 + y^2 = 5, x = y + 1: (2, 1) and (-1, -2) = (6, 5)
+    PolynomialRing<GFp<7>, Lex> S{"x", "y"};
+    using Q = decltype(S)::poly_type;
+    const auto H = buchberger(S({"x^2 + y^2 - 5", "x - y - 1"}));
+    const auto sm = solve_triangular(std::span<const Q>(H), 2, roots_mod_p<7>);
+    CHECK(sm.size() == 2);
+    const auto none = buchberger(S({"x^2 + y^2 - 1", "x - 2*y"}));
+    CHECK(solve_triangular(std::span<const Q>(none), 2, roots_mod_p<7>).empty());
+    // Katsura-3 over GF(32003): every found point satisfies the system
+    using K = Polynomial<GFp<32003>, Lex>;
+    const auto F = katsura<K>(3);
+    const auto GK = f4(F);
+    const auto pts = solve_triangular(std::span<const K>(GK), 4, roots_mod_p<32003>);
+    CHECK(!pts.empty());
+    for (const auto& pt : pts)
+        for (const auto& f : F) CHECK(is_zero(evaluate(f, std::span<const GFp<32003>>(pt))));
+}
+
+TEST_CASE("intersection of ideals and radical membership") {
+    PolynomialRing<Rational, GRevLex> R{"x", "y"};
+    using P = decltype(R)::poly_type;
+    const auto I = R({"x^2", "y"});
+    const auto J = R({"x", "y^2"});
+    CHECK(ideal_intersection(std::span<const P>(I), std::span<const P>(J)) == R({"y^2", "x*y", "x^2"}));
+    const auto X = R({"x"});
+    const auto Y = R({"y"});
+    CHECK(ideal_intersection(std::span<const P>(X), std::span<const P>(Y)) == R({"x*y"}));
+    const auto sq = R({"x^2"});
+    CHECK(radical_member(R("x"), std::span<const P>(sq)));
+    const auto circle = R({"x^2 + y^2"});
+    CHECK_FALSE(radical_member(R("x"), std::span<const P>(circle)));
+    const auto cusp = R({"x^3 - y^2", "x^2"});
+    CHECK(radical_member(R("y"), std::span<const P>(cusp)));
+}
+
+TEST_CASE("graph 3-colouring: K4 is not 3-colourable, C4 is") {
+    // x_i^3 = 1 and x_i^2 + x_i x_j + x_j^2 = 0 on edges; no colouring iff the basis is {1}
+    auto coloring = [](std::size_t n, const std::vector<std::pair<std::size_t, std::size_t>>& edges) {
+        using P = Polynomial<Rational, GRevLex>;
+        std::vector<P> F;
+        for (std::size_t i = 0; i < n; ++i) F.push_back(P::variable(i) * P::variable(i) * P::variable(i) - P::one());
+        for (auto [i, j] : edges) {
+            P a = P::variable(i), b = P::variable(j);
+            F.push_back(a * a + a * b + b * b);
+        }
+        return f4(F);
+    };
+    const auto K4 = coloring(4, {{0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3}});
+    REQUIRE(K4.size() == 1);
+    CHECK(K4[0].leading_monomial().is_one());
+    const auto C4 = coloring(4, {{0, 1}, {1, 2}, {2, 3}, {3, 0}});
+    CHECK_FALSE(C4.front().leading_monomial().is_one());
+}
+
+TEST_CASE("Agievich: UpdateEx on random systems over GF(2) with field equations") {
+    using P = Polynomial<GFp<2>, GRevLex>;
+    std::mt19937_64 rng(5);
+    for (int it = 0; it < 4; ++it) {
+        const auto F = random_quadratic_system<P>(rng, 5, 5, 0.5, 1, true);
+        GroebnerStats gm, ex;
+        const auto G1 = buchberger<UpdateGebauerMoller>(F, &gm);
+        const auto G2 = buchberger<UpdateEx>(F, &ex);
+        CHECK(G1 == G2);
+        CHECK(G1 == f4(F));
+    }
+}
+
+}

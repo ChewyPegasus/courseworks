@@ -47,6 +47,7 @@ make plots   # графики и таблицы для текста курсов
 ## Пример
 
 ```cpp
+#include <print>
 #include "algebra/algebra.hpp"
 using namespace algebra;
 

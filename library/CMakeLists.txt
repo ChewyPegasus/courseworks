@@ -53,6 +53,7 @@ algebra_executable(tests
     tests/test_multivariate.cpp
     tests/test_parser.cpp
     tests/test_s_polynomial.cpp
+    tests/test_groebner.cpp
     tests/test_concepts.cpp)
 target_link_libraries(tests PRIVATE doctest::doctest)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

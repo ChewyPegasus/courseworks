@@ -31,4 +31,10 @@
 #include "poly/univariate.hpp"
 #include "poly/univariate_algorithms.hpp"
 
+#include "groebner/applications.hpp"
+#include "groebner/basis.hpp"
+#include "groebner/buchberger.hpp"
+#include "groebner/f4.hpp"
+#include "groebner/systems.hpp"
+
 #include "validation/validators.hpp"
