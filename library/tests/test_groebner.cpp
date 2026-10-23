@@ -184,6 +184,20 @@ TEST_CASE("intersection of ideals and radical membership") {
     CHECK(radical_member(R("y"), std::span<const P>(cusp)));
 }
 
+TEST_CASE("geometric theorem proving: the diagonals of a parallelogram bisect each other") {
+    PolynomialRing<Rational, GRevLex> R{"x1", "x2", "u1", "u2", "u3", "y"};
+    using P = decltype(R)::poly_type;
+    // A = (0,0), B = (u1,0), C = (u2,u3), D = (u1+u2,u3); N = (x1,x2) is AD cap BC
+    const auto h1 = R("x1*u3 - x2*(u1 + u2)");
+    const auto h2 = R("(x1 - u1)*u3 - x2*(u2 - u1)");
+    const auto g = R("2*x1*(u1 + u2) + 2*x2*u3 - (u1 + u2)^2 - u3^2");   // |AN| = |ND|
+    const std::vector<P> H{h1, h2};
+    CHECK_FALSE(radical_member(g, std::span<const P>(H)));   // false for degenerate parallelograms
+    const std::vector<P> Hn{h1, h2, R("1 - y*u1*u3")};       // u1 u3 != 0
+    CHECK(radical_member(g, std::span<const P>(Hn)));
+    CHECK(radical_member(R("(x1 - u1)^2 + x2^2 - (x1 - u2)^2 - (x2 - u3)^2"), std::span<const P>(Hn)));
+}
+
 TEST_CASE("graph 3-colouring: K4 is not 3-colourable, C4 is") {
     // x_i^3 = 1 and x_i^2 + x_i x_j + x_j^2 = 0 on edges; no colouring iff the basis is {1}
     auto coloring = [](std::size_t n, const std::vector<std::pair<std::size_t, std::size_t>>& edges) {
@@ -261,7 +275,6 @@ TEST_CASE("multi-modular algorithm over Q agrees with the exact computation") {
     }
     // rational coefficients with large numerators and denominators
     PolynomialRing<Rational, Lex> R{"x", "y", "z"};
-    using Q = decltype(R)::poly_type;
     const auto F = R({"3/7*x^2 - 11/5*y*z + 1", "x*y - 13/17*z^2", "y^2 - 2/3*x + 5*z"});
     CHECK(groebner_modular(F) == buchberger(F));
 }

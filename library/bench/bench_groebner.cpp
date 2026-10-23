@@ -41,8 +41,12 @@ struct Variant {
     std::function<Outcome()> run;
 };
 
-std::map<std::string, double> last_time;   // per experiment/variant: time on the previous system
-constexpr double budget_ms = 20000.0;
+// per experiment/family/variant: times on the previous two systems of the family
+std::map<std::string, std::pair<double, double>> last_time;
+// A variant is not run on the next (larger) system of the family if its
+// predicted time - the last time multiplied by the last observed growth
+// (at least 10x) - exceeds the budget.
+constexpr double budget_ms = 60000.0;
 
 void measure(const std::string& exp, const std::string& system, const std::string& field, std::vector<Variant> vs) {
     std::vector<std::vector<double>> times(vs.size());
@@ -51,7 +55,13 @@ void measure(const std::string& exp, const std::string& system, const std::strin
     const std::string family = system.substr(0, system.find('-'));
     for (std::size_t v = 0; v < vs.size(); ++v) {
         const auto it = last_time.find(exp + "/" + family + "/" + vs[v].name);
-        active[v] = it == last_time.end() || it->second < budget_ms;
+        if (it == last_time.end()) {
+            active[v] = true;
+            continue;
+        }
+        const auto [prev, last] = it->second;
+        const double growth = prev > 0 ? std::max(10.0, last / prev) : 10.0;
+        active[v] = last * growth < budget_ms;
     }
     for (int round = 0; round < 5; ++round) {
         bool any = false;
@@ -71,7 +81,8 @@ void measure(const std::string& exp, const std::string& system, const std::strin
         auto t = times[v];
         std::ranges::sort(t);
         const double med = t[t.size() / 2];
-        last_time[exp + "/" + family + "/" + vs[v].name] = med;
+        auto& lt = last_time[exp + "/" + family + "/" + vs[v].name];
+        lt = std::make_pair(lt.second, med);
         const auto& o = outcomes[v];
         std::println("{},{},{},{},{:.3f},{},{},{},{},{},{}/{}", exp, vs[v].name, system, field, med, o.st.pairs_reduced,
                      o.st.zero_reductions, o.st.pairs_created, o.st.pairs_removed, o.basis, o.extra1, o.extra2);

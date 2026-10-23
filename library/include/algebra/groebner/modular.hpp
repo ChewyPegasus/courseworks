@@ -15,8 +15,8 @@
 //      that occurs most often (majority vote);
 //   3. combine the coefficients by the Chinese remainder theorem into residues
 //      modulo M = p_1 ... p_k and recover fractions a/b with a^2, b^2 < M/2 by
-//      rational reconstruction (Wang); the doubling schedule tries the
-//      reconstruction after 1, 2, 4, ... primes;
+//      rational reconstruction (Wang); the reconstruction is tried after
+//      1, 2, 3, 4, 6, 9, 13, ... primes (each step adds half of the count);
 //   4. accept the candidate if it agrees with G_p for one more prime, and,
 //      if verification is requested, if every input polynomial reduces to 0
 //      modulo it and it is a Groebner basis (Buchberger's criterion with the
@@ -248,7 +248,7 @@ std::vector<Polynomial<Rational, O, M>> groebner_modular(std::span<const Polynom
         g.modulus *= Mq;
         ++g.count;
         // the majority group is the candidate; the reconstruction is attempted
-        // after 1, 2, 3, 5, 8, 12, ... primes (the number grows by half each time)
+        // after 1, 2, 3, 4, 6, 9, 13, ... primes (each step adds half of the count)
         const auto best = std::ranges::max_element(groups, {}, &Group::count);
         st.unlucky_primes = st.primes - best->count;
         if (&*best == &g && g.count >= next_attempt) {
