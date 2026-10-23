@@ -5,7 +5,8 @@
 //
 // Buchberger's algorithm reduces one S-polynomial at a time; F4 reduces many
 // at once by linear algebra. One step:
-//   1. select all critical pairs of minimal degree of the lcm (normal strategy);
+//   1. select all critical pairs of minimal sugar (the normal strategy of
+//      Faugere by degree, extended by sugar to non-homogeneous systems);
 //   2. for each pair (f, g) take the rows (lcm/LM(f)) f and (lcm/LM(g)) g;
 //   3. symbolic preprocessing: for every monomial m of the rows that is not a
 //      leading monomial yet, if LM(h) | m for some h in G, add the reducer row
@@ -172,7 +173,9 @@ std::vector<P> f4(std::span<const P> F, F4Stats* stats = nullptr) {
 
     for (const P& f : F) {
         if (f.is_zero()) continue;
-        const std::size_t id = s.add(make_monic(f), 0);
+        std::uint64_t deg = 0;   // the sugar of an input polynomial is its total degree
+        for (const auto& t : f.terms()) deg = std::max<std::uint64_t>(deg, t.monomial.degree());
+        const std::size_t id = s.add(make_monic(f), deg);
         UpdateGebauerMoller::update(s, id);
     }
 
@@ -181,12 +184,13 @@ std::vector<P> f4(std::span<const P> F, F4Stats* stats = nullptr) {
         std::size_t id;   // index into s.polys
     };
     while (!s.B.empty()) {
-        // 1. the pairs of minimal degree of the lcm
-        std::uint64_t d = s.B.front().lcm.degree();
-        for (const auto& p : s.B) d = std::min<std::uint64_t>(d, p.lcm.degree());
+        // 1. the pairs of minimal sugar (for homogeneous systems in a graded
+        //    order the sugar of a pair is the degree of its lcm)
+        std::uint64_t d = s.B.front().sugar;
+        for (const auto& p : s.B) d = std::min<std::uint64_t>(d, p.sugar);
         std::vector<typename detail::BuchbergerState<P>::Pair> sel;
         for (std::size_t k = s.B.size(); k-- > 0;)
-            if (s.B[k].lcm.degree() == d) sel.push_back(s.take(k));
+            if (s.B[k].sugar == d) sel.push_back(s.take(k));
         st.pairs_reduced += sel.size();
 
         // 2. the rows of the pairs (duplicates removed)

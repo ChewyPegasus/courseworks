@@ -94,7 +94,21 @@ public:
     std::vector<std::uint64_t> sugar;
     std::vector<std::size_t> G;         // active ids in insertion order
     std::vector<P> G_polys;             // copies of the active polynomials (the divisors)
+    std::vector<std::uint64_t> G_sugar; // their sugar degrees
     std::vector<Pair> B;
+
+    // remainder of f modulo the active elements; sugar is raised by every
+    // reduction step (deg of the multiplier + sugar of the divisor)
+    P reduce_tracked(const P& f, std::uint64_t& f_sugar) {
+        ReductionStats rs;
+        rs.divisor_sugar = G_sugar;
+        rs.sugar = f_sugar;
+        P r = reduce(f, std::span<const P>(G_polys), &rs);
+        stats_->reduction.reduction_steps += rs.reduction_steps;
+        stats_->reduction.remainder_terms += rs.remainder_terms;
+        f_sugar = rs.sugar;
+        return r;
+    }
 
     static std::uint64_t key(std::size_t i, std::size_t j) {
         if (i > j) std::swap(i, j);
@@ -114,6 +128,7 @@ public:
     void activate(std::size_t id) {
         G.push_back(id);
         G_polys.push_back(polys[id]);
+        G_sugar.push_back(sugar[id]);
         ++stats_->basis_insertions;
         stats_->max_basis = std::max(stats_->max_basis, G.size());
     }
@@ -123,6 +138,7 @@ public:
         const auto k = static_cast<std::size_t>(it - G.begin());
         G.erase(it);
         G_polys.erase(G_polys.begin() + static_cast<std::ptrdiff_t>(k));
+        G_sugar.erase(G_sugar.begin() + static_cast<std::ptrdiff_t>(k));
         ++stats_->basis_removals;
     }
 
@@ -352,7 +368,7 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
         if (f.is_zero()) continue;
         std::uint64_t deg = 0;
         for (const auto& t : f.terms()) deg = std::max<std::uint64_t>(deg, t.monomial.degree());
-        P g = reduce(f, std::span<const P>(s.G_polys), &s.stats().reduction);
+        P g = s.reduce_tracked(f, deg);
         if (!g.is_zero()) insert(std::move(g), deg);
     }
     while (!s.B.empty()) {
@@ -364,10 +380,11 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
             ++s.stats().pairs_skipped;
             continue;
         }
-        P g = reduce(s_polynomial(s.polys[p.i], s.polys[p.j]), std::span<const P>(s.G_polys), &s.stats().reduction);
+        std::uint64_t sugar = p.sugar;
+        P g = s.reduce_tracked(s_polynomial(s.polys[p.i], s.polys[p.j]), sugar);
         ++s.stats().pairs_reduced;
         if (g.is_zero()) ++s.stats().zero_reductions;
-        else insert(std::move(g), p.sugar);
+        else insert(std::move(g), sugar);
     }
     return reduced_basis(std::span<const P>(s.G_polys));
 }

@@ -34,6 +34,11 @@ struct MultivariateDivision {
 struct ReductionStats {
     std::size_t reduction_steps = 0;   // p := p - (LT(p)/LT(f_i)) f_i
     std::size_t remainder_terms = 0;   // r := r + LT(p)
+    // Optional sugar tracking (Giovini et al.): if divisor_sugar holds the
+    // sugar of every divisor, each step p := p - c x^m f_i raises sugar to
+    // max(sugar, deg x^m + sugar(f_i)); the caller sets the initial value.
+    std::span<const std::uint64_t> divisor_sugar{};
+    std::uint64_t sugar = 0;
 };
 
 namespace detail {
@@ -81,8 +86,12 @@ P division_loop(Dividend p, std::span<const P> divisors, std::vector<std::vector
             auto c = lt->coefficient / ltf.coefficient;
             auto m = lt->monomial / ltf.monomial;   // lt is invalidated by the update below
             p.add_scaled(divisors[i], -c, m);       // p := p - (LT(p)/LT(f_i)) f_i
+            if (stats) {
+                ++stats->reduction_steps;
+                if (i < stats->divisor_sugar.size())
+                    stats->sugar = std::max<std::uint64_t>(stats->sugar, m.degree() + stats->divisor_sugar[i]);
+            }
             if (quotients) (*quotients)[i].push_back({std::move(m), std::move(c)});
-            if (stats) ++stats->reduction_steps;
         } else {
             r.push_back(p.pop_leading_term());      // r := r + LT(p), p := p - LT(p)
             if (stats) ++stats->remainder_terms;
