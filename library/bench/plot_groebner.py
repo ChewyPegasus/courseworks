@@ -52,6 +52,8 @@ def min_of_runs(a, b):
         t = num(r["time_ms"])
         if o is not None and num(o["time_ms"]) is not None and (t is None or num(o["time_ms"]) < t):
             r["time_ms"] = o["time_ms"]
+        if o is not None and "match" in r and o.get("match") == "1":
+            r["match"] = "1"   # the comparison is deterministic: a run that reached it decides
         out.append(r)
     keys = {key(r) for r in a}
     out += [dict(r) for r in b if key(r) not in keys]
@@ -187,14 +189,16 @@ def main():
                      if r["experiment"] == "agievich" and r["system"].startswith(prefix)})
         for n in ns:
             for strat in ["normal", "sugar"]:
-                gm, ex = [], []
+                gm, ex, tg, te = [], [], 0.0, 0.0
                 for r in rows:
                     if r["experiment"] != "agievich" or not r["system"].startswith(f"{prefix}-n{n}-"):
                         continue
                     if r["variant"] == f"gm-{strat}":
                         gm.append((r["system"], int(r["pairs_reduced"])))
+                        tg += num(r["time_ms"]) or 0.0
                     if r["variant"] == f"ex-{strat}":
                         ex.append((r["system"], int(r["pairs_reduced"])))
+                        te += num(r["time_ms"]) or 0.0
                 gmd, exd = dict(gm), dict(ex)
                 common = [s for s in gmd if s in exd]
                 if not common:
@@ -209,10 +213,12 @@ def main():
                     ratios_by_n.setdefault(field, []).append((n, rel))
                 body.append([field, str(n), "норм." if strat == "normal" else "сахар", str(len(common)),
                              f"{mg:.1f}", f"{me:.1f}", f"{100 * (me / mg - 1):+.1f}\\%",
-                             f"{100 * statistics.median(rel):+.1f}\\%", f"{less}/{eq}/{more}"])
+                             f"{100 * statistics.median(rel):+.1f}\\%", f"{less}/{eq}/{more}",
+                             f"{te / tg:.2f}" if tg > 0 else "--"])
     table(os.path.join(tab, "agievich.tex"),
-          ["поле", "$n$", "стратегия", "систем", "ГМ", "UpdateEx", "разность", "медиана", "меньше/равно/больше"],
-          body, "|l|r|l|r|rr|rr|r|")
+          ["поле", "$n$", "стратегия", "систем", "ГМ", "UpdateEx", "разность", "медиана", "$<$/$=$/$>$",
+           "время Ex/ГМ"],
+          body, "|l|r|l|r|rr|rr|r|r|")
     fig, ax = plt.subplots(figsize=(6.6, 3.8))
     for i, (field, data) in enumerate(ratios_by_n.items()):
         xs = [n + (0.15 if i else -0.15) for n, rel in data for _ in rel]
@@ -229,13 +235,16 @@ def main():
     # ---- orders
     body = []
     for s in systems(rows, "gborder"):
-        cells = [s]
-        for v in ["lex-gm-sugar", "f4", "grevlex-gm-sugar", "grevlex-f4"]:
-            r = get(rows, experiment="gborder", variant=v, system=s)
-            cells += [r["basis"] if r else "--", fmt(num(r["time_ms"]) if r else None)]
+        lex = get(rows, experiment="gborder", variant="lex-gm-normal", system=s)
+        rev = get(rows, experiment="gborder", variant="grevlex-gm-normal", system=s)
+        cells = [s, lex["basis"] if lex else "--"]
+        cells += [fmt(t(rows, experiment="gborder", variant=v, system=s)) for v in ["lex-gm-normal", "lex-gm-sugar", "f4"]]
+        cells += [rev["basis"] if rev else "--"]
+        cells += [fmt(t(rows, experiment="gborder", variant=v, system=s))
+                  for v in ["grevlex-gm-normal", "grevlex-gm-sugar", "grevlex-f4"]]
         body.append(cells)
     table(os.path.join(tab, "gborder.tex"),
-          ["система", "$|G|$", "ГМ+s", "$|G|$", "F4", "$|G|$", "ГМ+s", "$|G|$", "F4"], body, "|l|rr|rr|rr|rr|")
+          ["система", "$|G|$", "норм.", "сахар", "F4", "$|G|$", "норм.", "сахар", "F4"], body, "|l|r|rrr|r|rrr|")
 
     # ---- over Q
     body = []
@@ -249,10 +258,26 @@ def main():
         tn = num(nv["time_ms"]) if nv else None
         base = get(rows, experiment="gbq", system=s)
         body.append([s, base["basis"] if base else "--", fmt(gm), fmt(f4), primes, fmt(tm), fmt(tn),
-                     f"{gm / tn:.1f}" if gm and tn else "--"])
+                     (f"{gm / tn:.0f}" if gm / tn >= 10 else f"{gm / tn:.1f}") if gm and tn else "--"])
     table(os.path.join(tab, "gbq.tex"),
           ["система", "$|G|$", "ГМ+s над $\\mathbb{Q}$", "F4 над $\\mathbb{Q}$", "простых", "модул.", "модул. б/пров.",
            "ГМ/модул."], body, "|l|r|rr|r|rr|r|")
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.6))
+    names = {"gm-sugar": "точный, ГМ + сахар", "f4": "точный, F4", "modular": "модулярный с проверкой",
+             "modular-noverify": "модулярный без проверки"}
+    for ax, fam in zip(axes, ["katsura", "cyclic"]):
+        ss = [x for x in systems(rows, "gbq") if x.startswith(fam)]
+        for i, v in enumerate(names):
+            pts = [(int(x.split("-")[1]), t(rows, experiment="gbq", variant=v, system=x)) for x in ss]
+            pts = [p for p in pts if p[1] is not None]
+            if pts:
+                ax.plot([p[0] for p in pts], [p[1] for p in pts], color=COLORS[i], marker=MARKERS[i], label=names[v])
+        ax.set_yscale("log")
+        ax.set_xlabel(f"n в системе {fam}-n")
+        ax.set_ylabel("время, мс")
+        ax.set_title(f"{fam}-n над Q", color=INK)
+    axes[0].legend(fontsize=8)
+    save(fig, img, "gbq.pdf")
 
     # ---- monomial representations
     body = []
@@ -291,6 +316,70 @@ def main():
     table(os.path.join(tab, "gbref.tex"),
           ["система", "поле", "библиотека", "SymPy (Бухб.)", "SymPy (F5B)", "FLINT", "совпадение"], body,
           "|l|l|r|rr|r|c|")
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.8))
+    series = [("ours", "библиотека"), ("buchberger", "SymPy, Бухбергер"), ("f5b", "SymPy, F5B"),
+              ("flint-naive", "FLINT, buchberger_naive")]
+    for ax, (field, ours_exp, ours_var, title) in zip(axes, [("GF(32003)", "gbalg", "f4", "над GF(32003)"),
+                                                           ("Q", "gbq", "modular-noverify", "над Q")]):
+        names_ = []
+        for r in ref:
+            if r["field"] == field and r["system"] not in names_:
+                names_.append(r["system"])
+        xs = list(range(len(names_)))
+        for i, (m, label) in enumerate(series):
+            pts = []
+            for x, sname in zip(xs, names_):
+                if m == "ours":
+                    y = t(rows, experiment=ours_exp, variant=ours_var, system=sname)
+                else:
+                    r = get(ref, variant=m, system=sname, field=field)
+                    y = num(r["time_ms"]) if r else None
+                if y is not None:
+                    pts.append((x, y))
+            if pts:
+                ax.plot([p[0] for p in pts], [p[1] for p in pts], linestyle="none", color=COLORS[i],
+                        marker=MARKERS[i], markersize=7, label=label)
+        ax.axhline(300000, color=INK, linewidth=1, linestyle="--")
+        ax.text(xs[0], 300000 * 1.4, "предел 300 с", fontsize=8, color=INK)
+        ax.set_yscale("log")
+        ax.set_xticks(xs)
+        ax.set_xticklabels([n.replace("katsura-", "k").replace("cyclic-", "c") for n in names_])
+        ax.set_ylabel("время, мс")
+        ax.set_title(title, color=INK)
+    handles = {}
+    for ax in axes:
+        for h, l in zip(*ax.get_legend_handles_labels()):
+            handles.setdefault(l, h)
+    fig.tight_layout()
+    fig.subplots_adjust(bottom=0.24)
+    fig.legend(handles.values(), handles.keys(), loc="lower center", ncol=4, fontsize=8)
+    fig.savefig(os.path.join(img, "gbref.pdf"))
+    plt.close(fig)
+
+    # ---- structure of the F4 matrices
+    body = []
+    for s in systems(rows, "gbf4"):
+        r = get(rows, experiment="gbf4", system=s)
+        mats, nrows, red, cols, mrows, mcols, nnz, new = (int(x) for x in r["extra"].split("/"))
+        body.append([s, r["basis"], r["pairs_reduced"], str(mats), str(nrows), f"{100 * red / nrows:.0f}\\%",
+                     f"{mrows}$\\times${mcols}", f"{nnz / nrows:.1f}", f"{100 * nnz / nrows / (cols / mats):.1f}\\%",
+                     str(new)])
+    table(os.path.join(tab, "gbf4.tex"),
+          ["система", "$|G|$", "пар", "матриц", "строк", "редукт.", "наиб. матрица", "ненул./стр.", "заполн.",
+           "новых"], body, "|l|rrr|rr|r|rr|r|")
+
+    # ---- sugar raised on the reduction steps or inherited from the pair
+    body = []
+    for s in systems(rows, "gbsugar"):
+        base = get(rows, experiment="gbsugar", system=s)
+        cells = [s, base["basis"] if base else "--"]
+        for v in ["gm-normal", "gm-sugar", "gm-sugar-inherited"]:
+            r = get(rows, experiment="gbsugar", variant=v, system=s)
+            cells += [f"{r['pairs_reduced']}/{r['zero_reductions']}" if r else "--", fmt(num(r["time_ms"]) if r else None)]
+        body.append(cells)
+    table(os.path.join(tab, "gbsugar.tex"),
+          ["система", "$|G|$", "норм.: пар", "мс", "сахар: пар", "мс", "насл. сахар: пар", "мс"], body,
+          "|l|r|rr|rr|rr|")
 
     # ---- run-to-run spread
     run2 = load(os.path.join(results, "bench_groebner_run2.csv"))

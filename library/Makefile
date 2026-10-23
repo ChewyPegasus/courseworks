@@ -5,6 +5,7 @@ CONFIG = Release
 CXX_COMPILER = clang++
 PYTHON = d:/uni/ai/.venv/Scripts/python.exe
 TEX_DIR = ../diploma/tex
+POWER = $(PYTHON) -I bench/check_power.py
 
 ifeq ($(OS),Windows_NT)
 	EXE = .exe
@@ -29,15 +30,23 @@ test: build
 	$(BUILD_DIR)/tests$(EXE)
 
 bench: build
+	$(POWER)
 	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly.csv
+	$(POWER)
 	$(PYTHON) -I bench/reference_bench.py > bench/results/reference.csv
+	$(POWER)
 	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly_run2.csv
+	$(POWER)
 	$(PYTHON) -I bench/reference_bench.py > bench/results/reference_run2.csv
 
 bench-gb: build
+	$(POWER)
 	$(BUILD_DIR)/bench_groebner$(EXE) > bench/results/bench_groebner.csv
+	$(POWER)
 	$(PYTHON) -I bench/reference_groebner.py > bench/results/reference_groebner.csv
+	$(POWER)
 	$(BUILD_DIR)/bench_groebner$(EXE) > bench/results/bench_groebner_run2.csv
+	$(POWER)
 	$(PYTHON) -I bench/reference_groebner.py > bench/results/reference_groebner_run2.csv
 
 plots:

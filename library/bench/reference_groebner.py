@@ -88,15 +88,18 @@ def worker(name, field, method):
     if os.path.exists(path):
         names = {str(g): g for g in gens}
         opts = {"modulus": P} if field == "GF(32003)" else {"domain": "QQ"}
-        mine = set()
+        mine = []
         with open(path) as f:
             for line in f:
                 line = line.strip()
                 if line:
                     p = sympy.Poly(sympy.sympify(line, locals=names), *gens, **opts)
-                    mine.add(p.monic())
-        theirs = {sympy.Poly(g, *gens, **opts).monic() for g in G.exprs}
-        match = 1 if mine == theirs else 0
+                    mine.append(p.monic())
+        theirs = [sympy.Poly(g, *gens, **opts).monic() for g in G.exprs]
+        # Poly objects over GF(p) are compared with ==, not by hashing (the hash
+        # depends on the internal representation)
+        same = len(mine) == len(theirs) and all(m in theirs for m in mine) and all(t in mine for t in theirs)
+        match = 1 if same else 0
     print(f"{ms:.3f},{match}")
 
 

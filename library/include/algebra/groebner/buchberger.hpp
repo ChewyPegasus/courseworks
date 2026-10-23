@@ -36,7 +36,8 @@
 //
 // The selection strategy decides the order of the pairs: NormalStrategy
 // (smallest lcm in the monomial order, Buchberger 1985) or SugarStrategy
-// (smallest "sugar" degree, Giovini, Mora, Niesi, Robbiano, Traverso 1991).
+// (smallest "sugar" degree, Giovini, Mora, Niesi, Robbiano, Traverso 1991);
+// SugarInheritedStrategy is the simplified sugar for the experiments only.
 // Policies are types; the combination is chosen at compile time.
 
 #include <algorithm>
@@ -337,8 +338,25 @@ struct UpdateEx {
     static bool skip(State&, const Pair&) { return false; }
 };
 
+// The sugar strategy without the reduction steps: the remainder inherits the
+// sugar of its S-pair. This is a common simplification and it is wrong for
+// non-homogeneous systems (a remainder whose degree grew during the reduction
+// looks "cheap"); it is kept for the experiment that measures the difference.
+struct SugarInheritedStrategy : SugarStrategy {
+    static constexpr std::string_view name = "sugar-inherited";
+    static constexpr bool raise_sugar = false;
+};
+
+namespace detail {
+template<typename S>
+constexpr bool raises_sugar() {
+    if constexpr (requires { S::raise_sugar; }) return S::raise_sugar;
+    else return true;
+}
+} // namespace detail
+
 template<typename U, typename P>
-concept PairUpdate = requires(detail::BuchbergerState<P>& s, std::size_t g,
+concept PairUpdate =requires(detail::BuchbergerState<P>& s, std::size_t g,
                               const typename detail::BuchbergerState<P>::Pair& p) {
     { U::name } -> std::convertible_to<std::string_view>;
     U::update(s, g);
@@ -368,7 +386,9 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
         if (f.is_zero()) continue;
         std::uint64_t deg = 0;
         for (const auto& t : f.terms()) deg = std::max<std::uint64_t>(deg, t.monomial.degree());
+        const std::uint64_t input_deg = deg;
         P g = s.reduce_tracked(f, deg);
+        if constexpr (!detail::raises_sugar<Strategy>()) deg = input_deg;
         if (!g.is_zero()) insert(std::move(g), deg);
     }
     while (!s.B.empty()) {
@@ -382,6 +402,7 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
         }
         std::uint64_t sugar = p.sugar;
         P g = s.reduce_tracked(s_polynomial(s.polys[p.i], s.polys[p.j]), sugar);
+        if constexpr (!detail::raises_sugar<Strategy>()) sugar = p.sugar;
         ++s.stats().pairs_reduced;
         if (g.is_zero()) ++s.stats().zero_reductions;
         else insert(std::move(g), sugar);

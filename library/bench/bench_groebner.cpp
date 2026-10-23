@@ -182,6 +182,20 @@ void classic_small() {
         });
 }
 
+// the structure of the F4 matrices (one run per system, the statistics only):
+// extra = matrices/rows/reducer rows/columns/max rows/max columns/nonzeros/new polynomials
+void f4_structure() {
+    for (const auto& sys : families()) {
+        const auto F = sys.gen();
+        F4Stats fs;
+        const std::size_t basis = f4(F, &fs).size();
+        std::println("gbf4,f4,{},GF(32003),nan,{},{},{},{},{},{}/{}/{}/{}/{}/{}/{}/{}", sys.name, fs.pairs_reduced,
+                     fs.zero_reductions, fs.pairs_created, fs.pairs_removed, basis, fs.matrices, fs.rows,
+                     fs.reducer_rows, fs.columns, fs.max_rows, fs.max_columns, fs.nonzeros, fs.new_polynomials);
+    }
+    std::fflush(stdout);
+}
+
 // Agievich's experiment: UpdateEx against Gebauer-Moller on random systems
 // over GF(2) with the field equations, and on random dense systems over GF(32003)
 void agievich() {
@@ -212,26 +226,31 @@ void agievich() {
 
 // lex against grevlex
 void orders() {
+    // In lex the strategies that order the pairs by degree (sugar, the degree
+    // selection of F4) do not finish within minutes already on Katsura-4 and
+    // cyclic-5 (a single run cannot be interrupted), so they are measured on
+    // the smallest systems only; the normal strategy runs on all of them.
     using PL = Polynomial<Fp, Lex>;
+    auto variants = [](const std::vector<PL>& FL, const std::vector<PF>& FR, bool small) {
+        std::vector<Variant> vs{buch<UpdateGebauerMoller, NormalStrategy>("lex-gm-normal", FL)};
+        if (small) {
+            vs.push_back(buch<UpdateGebauerMoller, SugarStrategy>("lex-gm-sugar", FL));
+            vs.push_back(f4v(FL));
+        }
+        vs.push_back(buch<UpdateGebauerMoller, NormalStrategy>("grevlex-gm-normal", FR));
+        vs.push_back(buch<UpdateGebauerMoller, SugarStrategy>("grevlex-gm-sugar", FR));
+        vs.push_back({"grevlex-f4", [&FR] { Outcome o; F4Stats fs; o.basis = f4(FR, &fs).size(); o.st = fs; return o; }});
+        return vs;
+    };
     for (std::size_t n = 3; n <= 6; ++n) {
         const auto FL = katsura<PL>(n);
         const auto FR = katsura<PF>(n);
-        measure("gborder", "katsura-" + std::to_string(n), "GF(32003)", {
-            buch<UpdateGebauerMoller, SugarStrategy>("lex-gm-sugar", FL),
-            f4v(FL),
-            buch<UpdateGebauerMoller, SugarStrategy>("grevlex-gm-sugar", FR),
-            {"grevlex-f4", [&FR] { Outcome o; F4Stats fs; o.basis = f4(FR, &fs).size(); o.st = fs; return o; }},
-        });
+        measure("gborder", "katsura-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 3));
     }
     for (std::size_t n = 4; n <= 6; ++n) {
         const auto FL = cyclic<PL>(n);
         const auto FR = cyclic<PF>(n);
-        measure("gborder", "cyclic-" + std::to_string(n), "GF(32003)", {
-            buch<UpdateGebauerMoller, SugarStrategy>("lex-gm-sugar", FL),
-            f4v(FL),
-            buch<UpdateGebauerMoller, SugarStrategy>("grevlex-gm-sugar", FR),
-            {"grevlex-f4", [&FR] { Outcome o; F4Stats fs; o.basis = f4(FR, &fs).size(); o.st = fs; return o; }},
-        });
+        measure("gborder", "cyclic-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 4));
     }
 }
 
@@ -254,6 +273,29 @@ void rationals() {
         const std::size_t nv = name.starts_with("katsura") ? std::stoul(name.substr(8)) + 1 : std::stoul(name.substr(7));
         write_basis(name + "_q", groebner_modular(F), nv);
     }
+}
+
+// the sugar strategy with and without raising the sugar on the reduction steps
+void sugar() {
+    std::vector<std::pair<std::string, std::vector<PF>>> sys;
+    for (std::size_t n = 4; n <= 8; ++n) sys.push_back({"katsura-" + std::to_string(n), katsura<PF>(n)});
+    for (std::size_t n = 5; n <= 7; ++n) sys.push_back({"cyclic-" + std::to_string(n), cyclic<PF>(n)});
+    for (const auto& [name, F] : sys)
+        measure("gbsugar", name, "GF(32003)", {
+            buch<UpdateGebauerMoller, NormalStrategy>("gm-normal", F),
+            buch<UpdateGebauerMoller, SugarStrategy>("gm-sugar", F),
+            buch<UpdateGebauerMoller, SugarInheritedStrategy>("gm-sugar-inherited", F),
+        });
+    // in lex the degree may grow during the reduction (the smallest systems only, see orders())
+    using PL = Polynomial<Fp, Lex>;
+    std::vector<std::pair<std::string, std::vector<PL>>> lex{{"lex-katsura-3", katsura<PL>(3)},
+                                                             {"lex-cyclic-4", cyclic<PL>(4)}};
+    for (const auto& [name, F] : lex)
+        measure("gbsugar", name, "GF(32003)", {
+            buch<UpdateGebauerMoller, NormalStrategy>("gm-normal", F),
+            buch<UpdateGebauerMoller, SugarStrategy>("gm-sugar", F),
+            buch<UpdateGebauerMoller, SugarInheritedStrategy>("gm-sugar-inherited", F),
+        });
 }
 
 // monomial representations in the Groebner basis computation
@@ -297,8 +339,10 @@ int main(int argc, char** argv) {
     std::println("experiment,variant,system,field,time_ms,pairs_reduced,zero_reductions,pairs_created,pairs_removed,basis,extra");
     if (wanted(args, "gbclassic")) classic_small();
     if (wanted(args, "gbalg")) algorithms();
+    if (wanted(args, "gbf4")) f4_structure();
     if (wanted(args, "agievich")) agievich();
     if (wanted(args, "gborder")) orders();
     if (wanted(args, "gbq")) rationals();
     if (wanted(args, "gbmono")) monomials();
+    if (wanted(args, "gbsugar")) sugar();
 }

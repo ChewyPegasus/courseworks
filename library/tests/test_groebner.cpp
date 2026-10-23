@@ -27,6 +27,7 @@ std::vector<std::vector<P>> all_bases(const std::vector<P>& F, bool with_classic
     out.push_back(buchberger<UpdateBuchbergerCriteria, SugarStrategy>(F));
     out.push_back(buchberger<UpdateGebauerMoller, SugarStrategy>(F));
     out.push_back(buchberger<UpdateEx, SugarStrategy>(F));
+    out.push_back(buchberger<UpdateGebauerMoller, SugarInheritedStrategy>(F));
     out.push_back(f4(F));
     return out;
 }
