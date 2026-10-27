@@ -5,7 +5,10 @@ CONFIG = Release
 CXX_COMPILER = clang++
 PYTHON = d:/uni/ai/.venv/Scripts/python.exe
 TEX_DIR = ../diploma/tex
-POWER = $(PYTHON) -I bench/check_power.py
+# every benchmark stage runs on mains power only, with the system kept awake;
+# an interrupted stage leaves <file>.part and never replaces a complete result
+ONAC = $(PYTHON) -I bench/run_on_ac.py
+RES = bench/results
 
 ifeq ($(OS),Windows_NT)
 	EXE = .exe
@@ -13,7 +16,7 @@ else
 	EXE =
 endif
 
-.PHONY: all configure build demo test bench bench-gb plots clean rebuild help
+.PHONY: all configure build demo test bench bench-gb bench-gb-1 bench-gb-ref-1 bench-gb-2 bench-gb-ref-2 plots clean rebuild help
 
 all: build
 
@@ -30,24 +33,25 @@ test: build
 	$(BUILD_DIR)/tests$(EXE)
 
 bench: build
-	$(POWER)
-	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly.csv
-	$(POWER)
-	$(PYTHON) -I bench/reference_bench.py > bench/results/reference.csv
-	$(POWER)
-	$(BUILD_DIR)/bench_poly$(EXE) > bench/results/bench_poly_run2.csv
-	$(POWER)
-	$(PYTHON) -I bench/reference_bench.py > bench/results/reference_run2.csv
+	$(ONAC) $(RES)/bench_poly.csv $(BUILD_DIR)/bench_poly$(EXE)
+	$(ONAC) $(RES)/reference.csv $(PYTHON) -I bench/reference_bench.py
+	$(ONAC) $(RES)/bench_poly_run2.csv $(BUILD_DIR)/bench_poly$(EXE)
+	$(ONAC) $(RES)/reference_run2.csv $(PYTHON) -I bench/reference_bench.py
 
-bench-gb: build
-	$(POWER)
-	$(BUILD_DIR)/bench_groebner$(EXE) > bench/results/bench_groebner.csv
-	$(POWER)
-	$(PYTHON) -I bench/reference_groebner.py > bench/results/reference_groebner.csv
-	$(POWER)
-	$(BUILD_DIR)/bench_groebner$(EXE) > bench/results/bench_groebner_run2.csv
-	$(POWER)
-	$(PYTHON) -I bench/reference_groebner.py > bench/results/reference_groebner_run2.csv
+# the four stages of bench-gb can be repeated separately (e.g. after an interruption)
+bench-gb: bench-gb-1 bench-gb-ref-1 bench-gb-2 bench-gb-ref-2
+
+bench-gb-1: build
+	$(ONAC) $(RES)/bench_groebner.csv $(BUILD_DIR)/bench_groebner$(EXE)
+
+bench-gb-ref-1:
+	$(ONAC) $(RES)/reference_groebner.csv $(PYTHON) -I bench/reference_groebner.py
+
+bench-gb-2: build
+	$(ONAC) $(RES)/bench_groebner_run2.csv $(BUILD_DIR)/bench_groebner$(EXE)
+
+bench-gb-ref-2:
+	$(ONAC) $(RES)/reference_groebner_run2.csv $(PYTHON) -I bench/reference_groebner.py
 
 plots:
 	$(PYTHON) -I bench/plot.py bench/results $(TEX_DIR)
