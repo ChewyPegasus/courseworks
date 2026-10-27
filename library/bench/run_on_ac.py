@@ -9,13 +9,17 @@ power source is polled every few seconds, and if the machine switches to
 battery the stage is stopped. The output is written to <output>.part and
 renamed to <output> only when the stage finished on mains power, so an
 interrupted stage never replaces a complete result.
-Exit code: that of the command, 1 if the stage was interrupted.
+Exit code: 3 if the machine is (or switched to) on battery - the stage can be
+repeated on mains power; otherwise that of the command.
 """
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
 import time
+
+ON_BATTERY = 3
 
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
@@ -42,9 +46,15 @@ def main():
         print(__doc__, file=sys.stderr)
         return 2
     out, cmd = sys.argv[1], sys.argv[2:]
+    # CreateProcess does not resolve a relative path like build/bench_groebner.exe
+    exe = os.path.abspath(cmd[0]) if os.path.exists(cmd[0]) else shutil.which(cmd[0])
+    if exe is None:
+        print(f"run_on_ac: command not found: {cmd[0]}", file=sys.stderr)
+        return 2
+    cmd = [exe] + cmd[1:]
     if on_battery():
         print("run_on_ac: running on battery, connect the charger before benchmarking", file=sys.stderr)
-        return 1
+        return ON_BATTERY
     if sys.platform == "win32":
         ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
     part = out + ".part"
@@ -56,7 +66,7 @@ def main():
                 proc.kill()
                 proc.wait()
                 print(f"run_on_ac: switched to battery, stage stopped; partial output in {part}", file=sys.stderr)
-                return 1
+                return ON_BATTERY
     if proc.returncode != 0:
         print(f"run_on_ac: command failed with code {proc.returncode}; output in {part}", file=sys.stderr)
         return proc.returncode
