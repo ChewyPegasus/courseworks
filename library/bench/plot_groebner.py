@@ -175,6 +175,7 @@ def main():
             if pts:
                 ax.plot([p[0] for p in pts], [p[1] for p in pts], color=COLORS[i], marker=MARKERS[i], label=names[v])
         ax.set_yscale("log")
+        ax.set_xticks(xs)
         ax.set_xlabel(f"n в системе {fam}-n")
         ax.set_ylabel("время, мс")
         ax.set_title(f"{fam}-n над GF(32003)", color=INK)
@@ -273,6 +274,7 @@ def main():
             if pts:
                 ax.plot([p[0] for p in pts], [p[1] for p in pts], color=COLORS[i], marker=MARKERS[i], label=names[v])
         ax.set_yscale("log")
+        ax.set_xticks([int(x.split("-")[1]) for x in ss])
         ax.set_xlabel(f"n в системе {fam}-n")
         ax.set_ylabel("время, мс")
         ax.set_title(f"{fam}-n над Q", color=INK)
@@ -381,23 +383,46 @@ def main():
           ["система", "$|G|$", "норм.: пар", "мс", "сахар: пар", "мс", "насл. сахар: пар", "мс"], body,
           "|l|r|rr|rr|rr|")
 
-    # ---- run-to-run spread
+    # ---- run-to-run spread: absolute times and ratios of the variants of one
+    # system (measured interleaved, so the CPU frequency cancels out)
     run2 = load(os.path.join(results, "bench_groebner_run2.csv"))
     if run2:
         second = {key(r): num(r["time_ms"]) for r in run2}
-        rel = sorted(abs(second[key(r)] / num(r["time_ms"]) - 1.0) for r in run1
-                     if key(r) in second and second[key(r)] and num(r["time_ms"]) and num(r["time_ms"]) >= 1.0)
-        if rel:
-            q = lambda p: rel[min(len(rel) - 1, int(p * len(rel)))]
+        pairs = [(num(r["time_ms"]), second[key(r)]) for r in run1
+                 if key(r) in second and second[key(r)] and num(r["time_ms"]) and num(r["time_ms"]) >= 1.0]
+        rel = sorted(abs(b / a - 1.0) for a, b in pairs)
+        signed = sorted(b / a for a, b in pairs)
+        # ratio of every variant to the first variant of the same (experiment, system) in each run
+        first1, first2 = {}, {}
+        for r in run1:
+            first1.setdefault((r["experiment"], r["system"]), r)
+        for r in run2:
+            first2.setdefault((r["experiment"], r["system"]), r)
+        rrel = []
+        for r in run1:
+            g = (r["experiment"], r["system"])
+            base1, base2 = first1[g], first2.get(g)
+            if base2 is None or base1 is r or key(r) not in second:
+                continue
+            t1, b1, t2, b2 = num(r["time_ms"]), num(base1["time_ms"]), second[key(r)], num(base2["time_ms"])
+            if None in (t1, b1, t2, b2) or min(t1, b1) < 1.0:
+                continue
+            rrel.append(abs((t2 / b2) / (t1 / b1) - 1.0))
+        rrel.sort()
+        if rel and rrel:
+            q = lambda v, p: v[min(len(v) - 1, int(p * len(v)))]
             with open(os.path.join(tab, "gbnoise.tex"), "w", encoding="utf-8") as f:
-                f.write("\\begin{tabular}{|l|r|}\n\\hline\n")
-                f.write(f"число сравнённых замеров (не короче 1 мс) & {len(rel)} \\\\\n")
-                f.write(f"медиана относительного расхождения & {100 * q(0.5):.1f}\\% \\\\\n")
-                f.write(f"90-й процентиль & {100 * q(0.9):.1f}\\% \\\\\n")
-                f.write(f"максимум & {100 * rel[-1]:.1f}\\% \\\\\n")
+                f.write("\\begin{tabular}{|l|r|r|}\n\\hline\n")
+                f.write(" & времена & отношения вариантов \\\\\n\\hline\n")
+                f.write(f"число сравнённых замеров (не короче 1 мс) & {len(rel)} & {len(rrel)} \\\\\n")
+                f.write(f"медиана расхождения & {100 * q(rel, 0.5):.1f}\\% & {100 * q(rrel, 0.5):.1f}\\% \\\\\n")
+                f.write(f"90-й процентиль & {100 * q(rel, 0.9):.1f}\\% & {100 * q(rrel, 0.9):.1f}\\% \\\\\n")
+                f.write(f"максимум & {100 * rel[-1]:.1f}\\% & {100 * rrel[-1]:.1f}\\% \\\\\n")
+                f.write(f"медиана отношения второго прогона к первому & {q(signed, 0.5):.3f} & -- \\\\\n")
                 f.write("\\hline\n\\end{tabular}\n")
-            print(f"gb noise: n={len(rel)} median={q(0.5):.3f} p90={q(0.9):.3f} max={rel[-1]:.3f}")
-
+            print(f"gb noise: n={len(rel)} median={q(rel, 0.5):.3f} p90={q(rel, 0.9):.3f} max={rel[-1]:.3f} "
+                  f"run2/run1={q(signed, 0.5):.3f}; ratios: n={len(rrel)} median={q(rrel, 0.5):.3f} "
+                  f"p90={q(rrel, 0.9):.3f} max={rrel[-1]:.3f}")
 
 if __name__ == "__main__":
     main()
