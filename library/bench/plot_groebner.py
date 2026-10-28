@@ -128,6 +128,33 @@ def main():
     rows = min_of_runs(run1, load(os.path.join(results, "bench_groebner_run2.csv")))
     ref = min_of_runs(load(os.path.join(results, "reference_groebner.csv")),
                       load(os.path.join(results, "reference_groebner_run2.csv")))
+    base = min_of_runs(load(os.path.join(results, "baseline", "bench_groebner.csv")),
+                       load(os.path.join(results, "baseline", "bench_groebner_run2.csv")))
+
+    # ---- before/after the optimization work (the baseline: commit 37b5929)
+    if base:
+        picks = [
+            ("gbalg", "gm-sugar", "katsura-8", "Бухбергер ГМ+сахар, $GF(p)$"),
+            ("gbalg", "gm-sugar", "cyclic-7", "Бухбергер ГМ+сахар, $GF(p)$"),
+            ("gbalg", "f4", "katsura-8", "F4, $GF(p)$"),
+            ("gbalg", "f4", "katsura-9", "F4, $GF(p)$"),
+            ("gbalg", "f4", "cyclic-7", "F4, $GF(p)$"),
+            ("gbq", "gm-sugar", "katsura-6", "точный над $\\mathbb{Q}$, ГМ+сахар"),
+            ("gbq", "modular-noverify", "katsura-6", "модулярный без проверки"),
+            ("gbq", "modular-noverify", "katsura-7", "модулярный без проверки"),
+            ("gbq", "modular-noverify", "cyclic-6", "модулярный без проверки"),
+            ("gbq", "modular-noverify", "cyclic-7", "модулярный без проверки"),
+            ("gbq", "modular", "katsura-7", "модулярный с проверкой"),
+        ]
+        body = []
+        for exp, v, sname, label in picks:
+            told = t(base, experiment=exp, variant=v, system=sname)
+            tnew = t(rows, experiment=exp, variant=v, system=sname)
+            if told is None or tnew is None:
+                continue
+            body.append([label, sname, fmt(told), fmt(tnew), f"{told / tnew:.1f}"])
+        table(os.path.join(tab, "gbopt.tex"),
+              ["алгоритм", "система", "до, мс", "после, мс", "ускорение"], body, "|l|l|rr|r|")
 
     # ---- classic algorithm on small systems
     body = []
