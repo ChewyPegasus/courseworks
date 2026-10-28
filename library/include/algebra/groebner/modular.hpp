@@ -407,14 +407,16 @@ std::vector<Polynomial<Rational, O, M>> groebner_modular(std::span<const Polynom
     }
 
     if (verify) {
+        // exact computations run with the integer strategy: same reduced
+        // bases, no rational arithmetic
         for (const PQ& f : F)
             if (!reduce(f, std::span<const PQ>(candidate)).is_zero()) {
                 // extremely unlikely: fall back to the exact computation
-                return buchberger<UpdateGebauerMoller, SugarStrategy>(F);
+                return buchberger_integer<UpdateGebauerMoller, SugarStrategy>(std::span<const PQ>(F));
             }
         GroebnerStats vs;
-        const auto check = buchberger<UpdateGebauerMoller, NormalStrategy>(std::span<const PQ>(candidate), &vs);
-        if (!(check == candidate)) return buchberger<UpdateGebauerMoller, SugarStrategy>(F);
+        const auto check = buchberger_integer<UpdateGebauerMoller, NormalStrategy>(std::span<const PQ>(candidate), &vs);
+        if (!(check == candidate)) return buchberger_integer<UpdateGebauerMoller, SugarStrategy>(std::span<const PQ>(F));
         st.verified = true;
     }
     return candidate;

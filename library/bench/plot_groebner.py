@@ -239,33 +239,37 @@ def main():
         lex = get(rows, experiment="gborder", variant="lex-gm-normal", system=s)
         rev = get(rows, experiment="gborder", variant="grevlex-gm-normal", system=s)
         cells = [s, lex["basis"] if lex else "--"]
-        cells += [fmt(t(rows, experiment="gborder", variant=v, system=s)) for v in ["lex-gm-normal", "lex-gm-sugar", "f4"]]
+        cells += [fmt(t(rows, experiment="gborder", variant=v, system=s))
+                  for v in ["lex-gm-normal", "lex-gm-sugar", "f4", "grevlex-f4-fglm"]]
         cells += [rev["basis"] if rev else "--"]
         cells += [fmt(t(rows, experiment="gborder", variant=v, system=s))
                   for v in ["grevlex-gm-normal", "grevlex-gm-sugar", "grevlex-f4"]]
         body.append(cells)
     table(os.path.join(tab, "gborder.tex"),
-          ["система", "$|G|$", "норм.", "сахар", "F4", "$|G|$", "норм.", "сахар", "F4"], body, "|l|r|rrr|r|rrr|")
+          ["система", "$|G|$", "норм.", "сахар", "F4", "F4+FGLM", "$|G|$", "норм.", "сахар", "F4"], body,
+          "|l|r|rrrr|r|rrr|")
 
     # ---- over Q
     body = []
     for s in systems(rows, "gbq"):
         gm = t(rows, experiment="gbq", variant="gm-sugar", system=s)
+        zi = t(rows, experiment="gbq", variant="gm-sugar-int", system=s)
         f4 = t(rows, experiment="gbq", variant="f4", system=s)
         mod = get(rows, experiment="gbq", variant="modular", system=s)
         nv = get(rows, experiment="gbq", variant="modular-noverify", system=s)
+        t1 = t(rows, experiment="gbq", variant="modular-1t", system=s)
         primes = mod["extra"].split("/")[0] if mod else (nv["extra"].split("/")[0] if nv else "--")
         tm = num(mod["time_ms"]) if mod else None
         tn = num(nv["time_ms"]) if nv else None
         base = get(rows, experiment="gbq", system=s)
-        body.append([s, base["basis"] if base else "--", fmt(gm), fmt(f4), primes, fmt(tm), fmt(tn),
-                     (f"{gm / tn:.0f}" if gm / tn >= 10 else f"{gm / tn:.1f}") if gm and tn else "--"])
+        body.append([s, base["basis"] if base else "--", fmt(gm), fmt(zi), fmt(f4), primes, fmt(tm), fmt(tn),
+                     fmt(t1)])
     table(os.path.join(tab, "gbq.tex"),
-          ["система", "$|G|$", "ГМ+s над $\\mathbb{Q}$", "F4 над $\\mathbb{Q}$", "простых", "модул.", "модул. б/пров.",
-           "ГМ/модул."], body, "|l|r|rr|r|rr|r|")
+          ["система", "$|G|$", "ГМ+сахар", "цел. страт.", "F4", "простых", "модул.", "модул. б/пров.",
+           "модул. 1 поток"], body, "|l|r|rrr|r|rrr|")
     fig, axes = plt.subplots(1, 2, figsize=(9.5, 3.6))
-    names = {"gm-sugar": "точный, ГМ + сахар", "f4": "точный, F4", "modular": "модулярный с проверкой",
-             "modular-noverify": "модулярный без проверки"}
+    names = {"gm-sugar": "точный, ГМ + сахар", "gm-sugar-int": "точный, целочисленный",
+             "modular": "модулярный с проверкой", "modular-noverify": "модулярный без проверки"}
     for ax, fam in zip(axes, ["katsura", "cyclic"]):
         ss = [x for x in systems(rows, "gbq") if x.startswith(fam)]
         for i, v in enumerate(names):
@@ -300,6 +304,9 @@ def main():
                 names_.append(r["system"])
         for s in names_:
             ours = t(rows, experiment=ours_exp, variant=ours_var, system=s)
+            if field == "Q":
+                zi = t(rows, experiment="gbq", variant="gm-sugar-int", system=s)
+                ours = min((x for x in (ours, zi) if x is not None), default=None)
             cells = [s, "$GF(32003)$" if field != "Q" else "$\\mathbb{Q}$", fmt(ours)]
             matches = []
             for m in ["buchberger", "f5b", "flint-naive"]:
@@ -333,6 +340,9 @@ def main():
             for x, sname in zip(xs, names_):
                 if m == "ours":
                     y = t(rows, experiment=ours_exp, variant=ours_var, system=sname)
+                    if field == "Q":
+                        zi = t(rows, experiment="gbq", variant="gm-sugar-int", system=sname)
+                        y = min((v for v in (y, zi) if v is not None), default=None)
                 else:
                     r = get(ref, variant=m, system=sname, field=field)
                     y = num(r["time_ms"]) if r else None
