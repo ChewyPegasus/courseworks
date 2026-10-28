@@ -5,6 +5,7 @@
 # C++ build output (CMake/Ninja) and clangd cache
 build/
 .cache/
+__pycache__/
 
 # Archive duplicating the sources
 *.zip
@@ -25,3 +26,7 @@ build/
 *.fdb_latexmk
 *.synctex.gz
 *.synctex(busy)
+
+# Not commitable
+*given
+*.docx

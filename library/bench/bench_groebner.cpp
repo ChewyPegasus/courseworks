@@ -231,7 +231,7 @@ void orders() {
     // cyclic-5 (a single run cannot be interrupted), so they are measured on
     // the smallest systems only; the normal strategy runs on all of them.
     using PL = Polynomial<Fp, Lex>;
-    auto variants = [](const std::vector<PL>& FL, const std::vector<PF>& FR, bool small) {
+    auto variants = [](const std::vector<PL>& FL, const std::vector<PF>& FR, bool small, bool zero_dim) {
         std::vector<Variant> vs{buch<UpdateGebauerMoller, NormalStrategy>("lex-gm-normal", FL)};
         if (small) {
             vs.push_back(buch<UpdateGebauerMoller, SugarStrategy>("lex-gm-sugar", FL));
@@ -240,31 +240,35 @@ void orders() {
         vs.push_back(buch<UpdateGebauerMoller, NormalStrategy>("grevlex-gm-normal", FR));
         vs.push_back(buch<UpdateGebauerMoller, SugarStrategy>("grevlex-gm-sugar", FR));
         vs.push_back({"grevlex-f4", [&FR] { Outcome o; F4Stats fs; o.basis = f4(FR, &fs).size(); o.st = fs; return o; }});
+        // the lex basis through the change of ordering (zero-dimensional only)
+        if (zero_dim)
+            vs.push_back({"grevlex-f4-fglm", [&FR] { Outcome o; o.basis = fglm<Lex>(f4(FR)).size(); return o; }});
         return vs;
     };
     for (std::size_t n = 3; n <= 6; ++n) {
         const auto FL = katsura<PL>(n);
         const auto FR = katsura<PF>(n);
-        measure("gborder", "katsura-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 3));
+        measure("gborder", "katsura-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 3, true));
     }
     for (std::size_t n = 4; n <= 6; ++n) {
         const auto FL = cyclic<PL>(n);
         const auto FR = cyclic<PF>(n);
-        measure("gborder", "cyclic-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 4));
+        measure("gborder", "cyclic-" + std::to_string(n), "GF(32003)", variants(FL, FR, n == 4, n != 4));
     }
 }
 
-// over Q: the exact algorithms against the multi-modular one
-void rationals() {
-    using PQ = Polynomial<Rational, GRevLex>;
-    std::vector<std::pair<std::string, std::vector<PQ>>> sys;
-    for (std::size_t n = 3; n <= 7; ++n) sys.push_back({"katsura-" + std::to_string(n), katsura<PQ>(n)});
-    for (std::size_t n = 5; n <= 7; ++n) sys.push_back({"cyclic-" + std::to_string(n), cyclic<PQ>(n)});
+// over Q: the exact algorithms against the multi-modular one. The monomials
+// are packed (one machine word), as everywhere the library competes with
+// FLINT, whose monomials are packed as well.
+template<typename PQ>
+void rationals_for(const std::vector<std::pair<std::string, std::vector<PQ>>>& sys) {
     for (const auto& [name, F] : sys) {
         std::vector<Variant> vs{
             buch<UpdateGebauerMoller, SugarStrategy>("gm-sugar", F),
+            {"gm-sugar-int", [&F] { Outcome o; GroebnerStats st; o.basis = buchberger_integer(F, &st).size(); o.st = st; return o; }},
             {"modular", [&F] { Outcome o; ModularStats ms; o.basis = groebner_modular(F, &ms).size(); o.extra1 = ms.primes; o.extra2 = ms.unlucky_primes; return o; }},
             {"modular-noverify", [&F] { Outcome o; ModularStats ms; o.basis = groebner_modular(F, &ms, false).size(); o.extra1 = ms.primes; return o; }},
+            {"modular-1t", [&F] { Outcome o; ModularStats ms; o.basis = groebner_modular(F, &ms, false, 1).size(); o.extra1 = ms.primes; return o; }},
         };
         // F4 directly over Q suffers from the coefficient growth: small systems only
         if (name == "katsura-3" || name == "katsura-4" || name == "katsura-5" || name == "cyclic-5")
@@ -273,6 +277,17 @@ void rationals() {
         const std::size_t nv = name.starts_with("katsura") ? std::stoul(name.substr(8)) + 1 : std::stoul(name.substr(7));
         write_basis(name + "_q", groebner_modular(F), nv);
     }
+}
+
+void rationals() {
+    using PK = Polynomial<Rational, GRevLex, PackedMonomial<8, GRevLex, 7>>;
+    using PC = Polynomial<Rational, GRevLex, PackedMonomial<7, GRevLex, 8>>;
+    std::vector<std::pair<std::string, std::vector<PK>>> ks;
+    for (std::size_t n = 3; n <= 7; ++n) ks.push_back({"katsura-" + std::to_string(n), katsura<PK>(n)});
+    std::vector<std::pair<std::string, std::vector<PC>>> cs;
+    for (std::size_t n = 5; n <= 7; ++n) cs.push_back({"cyclic-" + std::to_string(n), cyclic<PC>(n)});
+    rationals_for(ks);
+    rationals_for(cs);
 }
 
 // the sugar strategy with and without raising the sugar on the reduction steps

@@ -36,6 +36,24 @@ P s_polynomial(const P& f, const P& g) {
     return s;
 }
 
+// Fraction-free S-polynomial over a GCD domain, with g = gcd(LC(f), LC(g)):
+//
+//   S(f, g) = (LC(g)/g) (x^gamma / LM(f)) f  -  (LC(f)/g) (x^gamma / LM(g)) g,
+//
+// a constant multiple of the S-polynomial over the field of fractions.
+template<PolynomialOverGCDDomain P>
+P s_polynomial(const P& f, const P& g) {
+    using K = typename P::coefficient_type;
+    if (f.is_zero() || g.is_zero()) return P();
+    const auto& ltf = f.leading_term();
+    const auto& ltg = g.leading_term();
+    const auto gamma = lcm(ltf.monomial, ltg.monomial);
+    const K c = gcd(ltf.coefficient, ltg.coefficient);
+    P s = f.mul_term(exact_div(ltg.coefficient, c), gamma / ltf.monomial);
+    s.add_scaled(g, -exact_div(ltf.coefficient, c), gamma / ltg.monomial);
+    return s;
+}
+
 // Product criterion (Buchberger's first criterion): if LM(f) and LM(g) are
 // coprime, S(f, g) reduces to zero modulo {f, g} - the pair can be skipped.
 template<PolynomialOverField P>

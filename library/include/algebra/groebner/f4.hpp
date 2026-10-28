@@ -29,7 +29,9 @@
 #include <utility>
 #include <vector>
 
+#include "../core/thread_pool.hpp"
 #include "../poly/concepts.hpp"
+#include "../poly/divmask.hpp"
 #include "../rings/modular.hpp"
 #include "../rings/prime_field.hpp"
 #include "basis.hpp"
@@ -61,6 +63,18 @@ struct SparseRow {
 // (pivot_of[c] = index into pivots or -1); each row is fully reduced by the
 // pivots existing at that moment and, if nonzero, becomes a new monic pivot.
 // Returns the indices (into pivots) of the pivots created from `rows`.
+//
+// The result is the normal form against the pivot set: the pivot columns of a
+// reduced row are zero, and two normal forms of the same row differ by a
+// combination of pivots without a leading column, i.e. by zero. Hence the
+// order of application does not matter, and over a word-sized prime field the
+// work splits into two phases: first every row is reduced against the pivots
+// known on entry (rows are independent - this phase runs on the thread pool),
+// then the surviving rows are reduced, in their original order, against the
+// pivots created by the earlier survivors. A created pivot is itself a normal
+// form, so it has no entries in the old pivot columns and phase two never
+// reintroduces them; the two phases produce bit for bit the pivots of the
+// sequential elimination.
 template<typename K>
 std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vector<std::int64_t>& pivot_of,
                                    std::vector<SparseRow<K>>&& rows, std::size_t ncols) {
@@ -73,12 +87,22 @@ std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vecto
         // is below 2^62. An entry is kept below 2^63: after an addition it is
         // below 2^63 + 2^62, and if it reaches 2^63 a multiple of p close to
         // 2^63 is subtracted (one comparison, no division per update).
+        // The accumulator is thread-local and zero between uses (the harvest
+        // loop clears every touched column), so the workers reuse their
+        // buffers across calls. Only modulus-free operations on K (value,
+        // from_raw) are used here: a worker thread has its own modulus.
         const std::uint64_t p = K::current_modulus();
         constexpr std::uint64_t half = std::uint64_t(1) << 63;
         const std::uint64_t big = (half / p) * p;
-        std::vector<std::uint64_t> acc(ncols, 0);
-        for (auto& row : rows) {
-            if (row.col.empty()) continue;
+        auto accumulator = [ncols]() -> std::vector<std::uint64_t>& {
+            static thread_local std::vector<std::uint64_t> acc;
+            if (acc.size() < ncols) acc.assign(ncols, 0);
+            return acc;
+        };
+        // replaces the row by its normal form against the current pivots
+        auto reduce_row = [&](SparseRow<K>& row) {
+            if (row.col.empty()) return;
+            auto& acc = accumulator();
             const std::size_t first = row.col.front();
             for (std::size_t k = 0; k < row.col.size(); ++k) acc[row.col[k]] = row.val[k].value();
             for (std::size_t c = first; c < ncols; ++c) {
@@ -103,12 +127,23 @@ std::vector<std::size_t> eliminate(std::vector<SparseRow<K>>& pivots, std::vecto
                 out.col.push_back(static_cast<std::uint32_t>(c));
                 out.val.push_back(K::from_raw(v));
             }
-            if (out.col.empty()) continue;
-            const K inv = one<K>() / out.val.front();
-            for (auto& x : out.val) x *= inv;
-            pivot_of[out.col.front()] = static_cast<std::int64_t>(pivots.size());
+            row = std::move(out);
+        };
+        // phase one: against the pivots known on entry, rows are independent
+        if (rows.size() >= 4 && ncols >= 256) {
+            ThreadPool::instance().run(rows.size(), [&](std::size_t i) { reduce_row(rows[i]); });
+        } else {
+            for (auto& row : rows) reduce_row(row);
+        }
+        // phase two: against the pivots created here, in the original order
+        for (auto& row : rows) {
+            reduce_row(row);
+            if (row.col.empty()) continue;
+            const K inv = one<K>() / row.val.front();
+            for (auto& x : row.val) x *= inv;
+            pivot_of[row.col.front()] = static_cast<std::int64_t>(pivots.size());
             created.push_back(pivots.size());
-            pivots.push_back(std::move(out));
+            pivots.push_back(std::move(row));
         }
       }
     } else {
@@ -211,14 +246,23 @@ std::vector<P> f4(std::span<const P> F, F4Stats* stats = nullptr) {
             done.insert(r.mult * s.lm[r.id]);
             for (const auto& t : s.polys[r.id].terms()) work.push_back(r.mult * t.monomial);
         }
-        // 3. symbolic preprocessing
+        // 3. symbolic preprocessing (divmasks refute most divisibility tests;
+        //    G is scanned in the order of polynomial sizes, so the first
+        //    divisor found is the shortest reducer and the scan stops there)
+        std::vector<std::size_t> by_size(s.G.begin(), s.G.end());
+        std::ranges::stable_sort(by_size, [&](std::size_t a, std::size_t b) { return s.polys[a].size() < s.polys[b].size(); });
         while (!work.empty()) {
             M m = std::move(work.back());
             work.pop_back();
             if (!done.insert(m).second) continue;
+            const DivMask mm = divmask(m);
             std::size_t best = s.polys.size();
-            for (std::size_t h : s.G)
-                if (s.lm[h].divides(m) && (best == s.polys.size() || s.polys[h].size() < s.polys[best].size())) best = h;
+            for (std::size_t h : by_size) {
+                if (may_divide(s.lm_mask[h], mm) && s.lm[h].divides(m)) {
+                    best = h;
+                    break;
+                }
+            }
             if (best == s.polys.size()) continue;
             M mult = m / s.lm[best];
             for (const auto& t : s.polys[best].terms()) work.push_back(mult * t.monomial);
@@ -241,18 +285,26 @@ std::vector<P> f4(std::span<const P> F, F4Stats* stats = nullptr) {
             }
             return row;
         };
+        // the rows are built in parallel: make_row only multiplies monomials
+        // and reads the column map
+        std::vector<detail::SparseRow<K>> built(specs.size());
+        if (specs.size() >= 16) {
+            ThreadPool::instance().run(specs.size(), [&](std::size_t k) { built[k] = make_row(specs[k]); });
+        } else {
+            for (std::size_t k = 0; k < specs.size(); ++k) built[k] = make_row(specs[k]);
+        }
         std::vector<detail::SparseRow<K>> pivots;
         std::vector<std::int64_t> pivot_of(cols.size(), -1);
         // reducer rows have distinct leading monomials: they are pivots as they are
         for (std::size_t k = spair_rows; k < specs.size(); ++k) {
-            auto row = make_row(specs[k]);
+            auto row = std::move(built[k]);
             st.nonzeros += row.col.size();
             pivot_of[row.col.front()] = static_cast<std::int64_t>(pivots.size());
             pivots.push_back(std::move(row));
         }
         std::vector<detail::SparseRow<K>> rows;
         for (std::size_t k = 0; k < spair_rows; ++k) {
-            rows.push_back(make_row(specs[k]));
+            rows.push_back(std::move(built[k]));
             st.nonzeros += rows.back().col.size();
         }
         std::ranges::sort(rows, [](const auto& a, const auto& b) { return a.col.front() < b.col.front(); });

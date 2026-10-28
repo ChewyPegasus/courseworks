@@ -68,4 +68,15 @@ concept PolynomialType =
 template<typename P>
 concept PolynomialOverField = PolynomialType<P> && CoefficientField<typename P::coefficient_type>;
 
+// Polynomials over a GCD domain that is not a field (e.g. Z): the setting of
+// pseudo-division. A Groebner basis of an ideal over the field of fractions
+// can be computed fraction-free in these polynomials (the integer strategy).
+template<typename P>
+concept PolynomialOverGCDDomain = PolynomialType<P> && GCDDomain<typename P::coefficient_type> &&
+                                  !CoefficientField<typename P::coefficient_type>;
+
+// The coefficient settings in which the Groebner-basis algorithms work.
+template<typename P>
+concept GroebnerPolynomial = PolynomialOverField<P> || PolynomialOverGCDDomain<P>;
+
 } // namespace algebra

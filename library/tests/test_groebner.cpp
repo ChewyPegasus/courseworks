@@ -240,6 +240,20 @@ TEST_CASE("ModP: a prime field with a run-time modulus") {
             CHECK(G[i].terms()[k].coefficient.value() == H[i].terms()[k].coefficient.value());
         }
     }
+    // a system large enough for the parallel paths: the thread-local modulus
+    // must reach the pool workers (the interreduction runs one job per element)
+    ModP::Scope big(32003);
+    const auto Gp = f4(katsura<P>(6));
+    using Q2 = Polynomial<GFp<32003>, GRevLex>;
+    const auto Hp = f4(katsura<Q2>(6));
+    REQUIRE(Gp.size() == Hp.size());
+    for (std::size_t i = 0; i < Gp.size(); ++i) {
+        REQUIRE(Gp[i].size() == Hp[i].size());
+        for (std::size_t k = 0; k < Gp[i].size(); ++k) {
+            CHECK(Gp[i].terms()[k].monomial == Hp[i].terms()[k].monomial);
+            CHECK(Gp[i].terms()[k].coefficient.value() == Hp[i].terms()[k].coefficient.value());
+        }
+    }
 }
 
 TEST_CASE("rational reconstruction") {
@@ -278,6 +292,82 @@ TEST_CASE("multi-modular algorithm over Q agrees with the exact computation") {
     PolynomialRing<Rational, Lex> R{"x", "y", "z"};
     const auto F = R({"3/7*x^2 - 11/5*y*z + 1", "x*y - 13/17*z^2", "y^2 - 2/3*x + 5*z"});
     CHECK(groebner_modular(F) == buchberger(F));
+    // the answer does not depend on the number of threads, including on a
+    // system whose F4 matrices are large enough for the parallel elimination
+    const auto F6 = katsura<P>(6);
+    const auto parallel = groebner_modular(F6, nullptr, false);
+    const auto sequential = groebner_modular(F6, nullptr, false, 1);
+    CHECK(parallel.size() == 41);
+    CHECK(parallel == sequential);
+}
+
+TEST_CASE("integer strategy over Q agrees with the rational computation") {
+    using P = Polynomial<Rational, GRevLex>;
+    for (const auto& F : {katsura<P>(3), katsura<P>(4), cyclic<P>(5)}) {
+        GroebnerStats sq, sz;
+        const auto Gq = buchberger<UpdateGebauerMoller, SugarStrategy>(F, &sq);
+        const auto Gz = buchberger_integer(F, &sz);
+        CHECK(Gz == Gq);
+        // the pair bookkeeping does not depend on the coefficient strategy
+        CHECK(sz.pairs_created == sq.pairs_created);
+        CHECK(sz.pairs_reduced == sq.pairs_reduced);
+        CHECK(sz.zero_reductions == sq.zero_reductions);
+    }
+    PolynomialRing<Rational, Lex> R{"x", "y", "z"};
+    const auto F = R({"3/7*x^2 - 11/5*y*z + 1", "x*y - 13/17*z^2", "y^2 - 2/3*x + 5*z"});
+    CHECK(buchberger_integer(F) == buchberger(F));
+    // with packed monomials (the configuration of the benchmarks over Q)
+    using PP = Polynomial<Rational, GRevLex, PackedMonomial<8, GRevLex, 7>>;
+    const auto Fp = katsura<PP>(4);
+    const auto Gp = buchberger_integer(Fp);
+    const auto Hp = groebner_modular(Fp);
+    CHECK(Gp == Hp);
+}
+
+TEST_CASE("FGLM: change of order agrees with the direct lex computation") {
+    using PG = Polynomial<GFp<32003>, GRevLex>;
+    using PL = Polynomial<GFp<32003>, Lex>;
+    for (std::size_t n : {2u, 3u}) {
+        const auto G1 = f4(katsura<PG>(n));
+        const auto G2 = fglm<Lex>(G1);
+        std::vector<PL> direct;
+        for (const auto& f : katsura<PL>(n)) direct.push_back(f);
+        CHECK(G2 == buchberger<UpdateGebauerMoller, SugarStrategy>(direct));
+    }
+    {
+        // katsura-4: the direct lex computation blows up (that is what FGLM
+        // is for); the result is checked to be a reduced basis of the ideal
+        const auto G1 = f4(katsura<PG>(4));
+        const auto G2 = fglm<Lex>(G1);
+        CHECK(G2.size() == 5);
+        CHECK(is_reduced_groebner_basis(std::span<const PL>(G2)));
+        for (const auto& f : katsura<PL>(4)) CHECK(reduce(f, std::span<const PL>(G2)).is_zero());
+    }
+    {
+        // the direct lex computation is too slow here: instead, the result is
+        // a reduced Groebner basis generating the same ideal
+        const auto G1 = f4(cyclic<PG>(5));
+        const auto G2 = fglm<Lex>(G1);
+        CHECK(G2.size() == 11);
+        CHECK(is_reduced_groebner_basis(std::span<const PL>(G2)));
+        for (const auto& f : cyclic<PL>(5)) CHECK(reduce(f, std::span<const PL>(G2)).is_zero());
+        for (const auto& g : G2) {
+            std::vector<typename PG::Term> t;
+            for (const auto& term : g.terms()) t.push_back({term.monomial, term.coefficient});
+            CHECK(reduce(PG::from_terms(std::move(t)), std::span<const PG>(G1)).is_zero());
+        }
+    }
+    // over Q
+    using PQ = Polynomial<Rational, GRevLex>;
+    using QL = Polynomial<Rational, Lex>;
+    const auto G1 = groebner_modular(katsura<PQ>(3));
+    const auto G2 = fglm<Lex>(G1);
+    std::vector<QL> direct;
+    for (const auto& f : katsura<QL>(3)) direct.push_back(f);
+    CHECK(G2 == buchberger<UpdateGebauerMoller, SugarStrategy>(direct));
+    // a positive-dimensional ideal is rejected
+    const auto C4 = f4(cyclic<PG>(4));
+    CHECK_THROWS_AS((void)fglm<Lex>(C4), std::invalid_argument);
 }
 
 TEST_CASE("Agievich: UpdateEx on random systems over GF(2) with field equations") {

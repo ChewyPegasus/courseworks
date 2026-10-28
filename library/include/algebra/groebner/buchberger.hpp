@@ -45,12 +45,14 @@
 #include <cstdint>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include "../poly/concepts.hpp"
 #include "../poly/division.hpp"
+#include "../poly/divmask.hpp"
 #include "../poly/s_polynomial.hpp"
 #include "basis.hpp"
 
@@ -72,7 +74,7 @@ struct GroebnerStats {
 
 namespace detail {
 
-template<PolynomialOverField P>
+template<GroebnerPolynomial P>
 class BuchbergerState {
 public:
     using M = typename P::monomial_type;
@@ -81,6 +83,7 @@ public:
     struct Pair {
         std::size_t i, j;       // ids; j was inserted after i
         M lcm;                  // lcm(LM(f_i), LM(f_j))
+        DivMask lcm_mask;       // divmask of the lcm
         std::uint64_t sugar;    // sugar degree of the S-polynomial
         std::size_t seq;        // creation number (ties)
     };
@@ -92,7 +95,9 @@ public:
     // every polynomial ever inserted keeps its id; G is the active subset
     std::vector<P> polys;
     std::vector<M> lm;
+    std::vector<DivMask> lm_mask;
     std::vector<std::uint64_t> sugar;
+    std::vector<Pair>* fresh = nullptr;   // when set, push() also records a copy here
     std::vector<std::size_t> G;         // active ids in insertion order
     std::vector<P> G_polys;             // copies of the active polynomials (the divisors)
     std::vector<std::uint64_t> G_sugar; // their sugar degrees
@@ -115,7 +120,8 @@ public:
         if (i > j) std::swap(i, j);
         return (static_cast<std::uint64_t>(i) << 32) | static_cast<std::uint64_t>(j);
     }
-    bool in_B(std::size_t i, std::size_t j) const { return in_B_.contains(key(i, j)); }
+    bool in_B(std::size_t i, std::size_t j) const { return pos_.contains(key(i, j)); }
+    std::size_t position(std::size_t i, std::size_t j) const { return pos_.at(key(i, j)); }
     bool processed(std::size_t i, std::size_t j) const { return done_.contains(key(i, j)); }
     bool coprime(std::size_t i, std::size_t j) const { return gcd(lm[i], lm[j]).is_one(); }
     M lcm_of(std::size_t i, std::size_t j) const { return lcm(lm[i], lm[j]); }
@@ -123,6 +129,7 @@ public:
     std::size_t add(P g, std::uint64_t s) {
         polys.push_back(std::move(g));
         lm.push_back(polys.back().leading_monomial());
+        lm_mask.push_back(divmask(lm.back()));
         sugar.push_back(s);
         return polys.size() - 1;
     }
@@ -147,10 +154,13 @@ public:
         M l = lcm_of(i, j);
         const std::uint64_t d = l.degree();
         const std::uint64_t s = std::max(sugar[i] + d - lm[i].degree(), sugar[j] + d - lm[j].degree());
-        return Pair{i, j, std::move(l), s, seq_++};
+        // exponents of the lcm are maxima, so its divmask is the union of bits
+        const DivMask mask{lm_mask[i].bits | lm_mask[j].bits};
+        return Pair{i, j, std::move(l), mask, s, seq_++};
     }
     void push(Pair p) {
-        in_B_.insert(key(p.i, p.j));
+        pos_.emplace(key(p.i, p.j), B.size());
+        if (fresh) fresh->push_back(p);
         B.push_back(std::move(p));
         ++stats_->pairs_created;
         stats_->max_pairs = std::max(stats_->max_pairs, B.size());
@@ -158,26 +168,38 @@ public:
     // removes the pairs of B satisfying pred (counted as removed by criteria)
     template<typename Pred>
     void remove_pairs(Pred pred) {
-        std::erase_if(B, [&](const Pair& p) {
-            if (!pred(p)) return false;
-            in_B_.erase(key(p.i, p.j));
-            ++stats_->pairs_removed;
-            return true;
-        });
+        std::size_t w = 0;
+        for (std::size_t r = 0; r < B.size(); ++r) {
+            if (pred(B[r])) {
+                pos_.erase(key(B[r].i, B[r].j));
+                ++stats_->pairs_removed;
+                continue;
+            }
+            if (w != r) {
+                B[w] = std::move(B[r]);
+                pos_[key(B[w].i, B[w].j)] = w;
+            }
+            ++w;
+        }
+        B.resize(w);
     }
     Pair take(std::size_t index) {
         Pair p = std::move(B[index]);
-        B[index] = std::move(B.back());
-        B.pop_back();
-        in_B_.erase(key(p.i, p.j));
+        pos_.erase(key(p.i, p.j));
         done_.insert(key(p.i, p.j));
+        if (index + 1 != B.size()) {
+            B[index] = std::move(B.back());
+            pos_[key(B[index].i, B[index].j)] = index;
+        }
+        B.pop_back();
         return p;
     }
 
 private:
     GroebnerStats local_;
     GroebnerStats* stats_;
-    std::unordered_set<std::uint64_t> in_B_, done_;
+    std::unordered_map<std::uint64_t, std::size_t> pos_;   // key -> index in B
+    std::unordered_set<std::uint64_t> done_;
     std::size_t seq_ = 0;
 };
 
@@ -230,7 +252,8 @@ struct UpdateBuchbergerCriteria {
         if (s.coprime(p.i, p.j)) return true;
         for (std::size_t k : s.G) {
             if (k == p.i || k == p.j) continue;
-            if (s.lm[k].divides(p.lcm) && !s.in_B(p.i, k) && !s.in_B(p.j, k)) return true;
+            if (may_divide(s.lm_mask[k], p.lcm_mask) && s.lm[k].divides(p.lcm) && !s.in_B(p.i, k) && !s.in_B(p.j, k))
+                return true;
         }
         return false;
     }
@@ -245,17 +268,22 @@ struct UpdateGebauerMoller {
         using M = typename State::M;
         const std::size_t n = s.G.size();
         std::vector<M> L(n);
-        for (std::size_t a = 0; a < n; ++a) L[a] = s.lcm_of(s.G[a], g);
+        std::vector<DivMask> Lmask(n);
+        for (std::size_t a = 0; a < n; ++a) {
+            L[a] = s.lcm_of(s.G[a], g);
+            Lmask[a] = DivMask{s.lm_mask[s.G[a]].bits | s.lm_mask[g].bits};
+        }
         // M and F criteria: (h1, g) is kept if LM(h1), LM(g) are coprime or no
         // other remaining or kept pair (h2, g) has lcm(h2, g) | lcm(h1, g)
         std::vector<std::size_t> D;
         for (std::size_t a = 0; a < n; ++a) {
             bool dominated = false;
             if (!s.coprime(s.G[a], g)) {
-                for (std::size_t b = a + 1; b < n && !dominated; ++b) dominated = L[b].divides(L[a]);
+                for (std::size_t b = a + 1; b < n && !dominated; ++b)
+                    dominated = may_divide(Lmask[b], Lmask[a]) && L[b].divides(L[a]);
                 for (std::size_t d : D) {
                     if (dominated) break;
-                    dominated = L[d].divides(L[a]);
+                    dominated = may_divide(Lmask[d], Lmask[a]) && L[d].divides(L[a]);
                 }
             }
             if (dominated) ++s.stats().pairs_removed;
@@ -263,8 +291,9 @@ struct UpdateGebauerMoller {
         }
         // B criterion on the old pairs
         const auto& lmg = s.lm[g];
+        const DivMask gmask = s.lm_mask[g];
         s.remove_pairs([&](const auto& p) {
-            if (!lmg.divides(p.lcm)) return false;
+            if (!may_divide(gmask, p.lcm_mask) || !lmg.divides(p.lcm)) return false;
             return !(s.lcm_of(p.i, g) == p.lcm) && !(s.lcm_of(p.j, g) == p.lcm);
         });
         // product criterion on the new pairs
@@ -275,7 +304,7 @@ struct UpdateGebauerMoller {
         // elements with a leading monomial divisible by LM(g) leave G
         std::vector<std::size_t> gone;
         for (std::size_t f : s.G)
-            if (lmg.divides(s.lm[f])) gone.push_back(f);
+            if (may_divide(gmask, s.lm_mask[f]) && lmg.divides(s.lm[f])) gone.push_back(f);
         for (std::size_t f : gone) s.deactivate(f);
         s.activate(g);
     }
@@ -289,12 +318,15 @@ struct UpdateEx {
     template<typename State>
     static void update(State& s, std::size_t g) {
         const auto& lmg = s.lm[g];
+        const DivMask gmask = s.lm_mask[g];
         // 1. remove (f, h) with LM(h) not dividing LM(f) and LM(g) | lcm(f, h)
-        s.remove_pairs([&](const auto& p) { return !s.lm[p.j].divides(s.lm[p.i]) && lmg.divides(p.lcm); });
+        s.remove_pairs([&](const auto& p) {
+            return may_divide(gmask, p.lcm_mask) && !s.lm[p.j].divides(s.lm[p.i]) && lmg.divides(p.lcm);
+        });
         // 2. r-pairs: f with LM(g) | LM(f) leaves G, the pair (f, g) is kept
         std::vector<std::size_t> gone;
         for (std::size_t f : s.G)
-            if (lmg.divides(s.lm[f])) gone.push_back(f);
+            if (may_divide(gmask, s.lm_mask[f]) && lmg.divides(s.lm[f])) gone.push_back(f);
         for (std::size_t f : gone) {
             s.deactivate(f);
             s.push(s.make_pair(f, g));
@@ -302,8 +334,12 @@ struct UpdateEx {
         // 3. R := {(f, g) : f in G}
         const std::size_t n = s.G.size();
         std::vector<typename State::M> L(n);
+        std::vector<DivMask> Lmask(n);
         std::vector<char> alive(n, 1);
-        for (std::size_t a = 0; a < n; ++a) L[a] = s.lcm_of(s.G[a], g);
+        for (std::size_t a = 0; a < n; ++a) {
+            L[a] = s.lcm_of(s.G[a], g);
+            Lmask[a] = DivMask{s.lm_mask[s.G[a]].bits | gmask.bits};
+        }
         // 4. a pair with a common divisor of the leading monomials is removed if
         //    another pair (h, g) of R has lcm(h, g) | lcm(f, g) and either LM(g)
         //    does not divide lcm(f, h), or it does and (f, h) is already processed
@@ -311,7 +347,7 @@ struct UpdateEx {
             const std::size_t f = s.G[a];
             if (s.coprime(f, g)) continue;
             for (std::size_t b = 0; b < n; ++b) {
-                if (b == a || !alive[b] || !L[b].divides(L[a])) continue;
+                if (b == a || !alive[b] || !may_divide(Lmask[b], Lmask[a]) || !L[b].divides(L[a])) continue;
                 const std::size_t h = s.G[b];
                 const bool divides = lmg.divides(s.lcm_of(f, h));
                 if (!divides || s.processed(f, h)) {
@@ -373,14 +409,30 @@ concept PairStrategy = requires(const typename detail::BuchbergerState<P>::Pair&
 
 // The improved algorithm with a set of critical pairs. Returns the reduced
 // Groebner basis of <F>.
-template<typename Update = UpdateGebauerMoller, typename Strategy = NormalStrategy, PolynomialOverField P>
+template<typename Update = UpdateGebauerMoller, typename Strategy = NormalStrategy, GroebnerPolynomial P>
     requires PairUpdate<Update, P> && PairStrategy<Strategy, P>
 std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) {
     using O = typename P::order_type;
+    using Pair = typename detail::BuchbergerState<P>::Pair;
     detail::BuchbergerState<P> s(stats);
+    // Selection is a priority queue: new pairs are pushed as the update
+    // procedures create them, removed pairs stay in the heap and are thrown
+    // away when popped (lazy deletion; a pair is alive iff it is still in B).
+    // The best pair is popped in O(log |B|) instead of a scan of B.
+    const auto worse = [](const Pair& a, const Pair& b) { return Strategy::better(b, a, O{}); };
+    std::vector<Pair> heap, created;
+    s.fresh = &created;
+    auto drain = [&] {
+        for (Pair& p : created) {
+            heap.push_back(std::move(p));
+            std::push_heap(heap.begin(), heap.end(), worse);
+        }
+        created.clear();
+    };
     auto insert = [&](P g, std::uint64_t sugar) {
-        const std::size_t id = s.add(make_monic(g), sugar);
+        const std::size_t id = s.add(normalize_generator(g), sugar);
         Update::update(s, id);
+        drain();
     };
     for (const P& f : F) {
         if (f.is_zero()) continue;
@@ -392,10 +444,11 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
         if (!g.is_zero()) insert(std::move(g), deg);
     }
     while (!s.B.empty()) {
-        std::size_t best = 0;
-        for (std::size_t k = 1; k < s.B.size(); ++k)
-            if (Strategy::better(s.B[k], s.B[best], O{})) best = k;
-        auto p = s.take(best);
+        std::pop_heap(heap.begin(), heap.end(), worse);
+        const Pair best = std::move(heap.back());
+        heap.pop_back();
+        if (!s.in_B(best.i, best.j)) continue;   // removed by the update criteria
+        auto p = s.take(s.position(best.i, best.j));
         if (Update::skip(s, p)) {
             ++s.stats().pairs_skipped;
             continue;
@@ -410,7 +463,7 @@ std::vector<P> buchberger(std::span<const P> F, GroebnerStats* stats = nullptr) 
     return reduced_basis(std::span<const P>(s.G_polys));
 }
 
-template<typename Update = UpdateGebauerMoller, typename Strategy = NormalStrategy, PolynomialOverField P>
+template<typename Update = UpdateGebauerMoller, typename Strategy = NormalStrategy, GroebnerPolynomial P>
     requires PairUpdate<Update, P> && PairStrategy<Strategy, P>
 std::vector<P> buchberger(const std::vector<P>& F, GroebnerStats* stats = nullptr) {
     return buchberger<Update, Strategy>(std::span<const P>(F), stats);

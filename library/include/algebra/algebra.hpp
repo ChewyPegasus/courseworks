@@ -36,6 +36,7 @@
 #include "groebner/basis.hpp"
 #include "groebner/buchberger.hpp"
 #include "groebner/f4.hpp"
+#include "groebner/fglm.hpp"
 #include "groebner/modular.hpp"
 #include "groebner/systems.hpp"
 
