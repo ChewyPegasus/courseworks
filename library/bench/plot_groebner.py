@@ -131,7 +131,7 @@ def main():
     base = min_of_runs(load(os.path.join(results, "baseline", "bench_groebner.csv")),
                        load(os.path.join(results, "baseline", "bench_groebner_run2.csv")))
 
-    # ---- before/after the optimization work (the baseline: commit 37b5929)
+    # ---- before/after the optimization work (the baseline: commit b20eaf4)
     if base:
         picks = [
             ("gbalg", "gm-sugar", "katsura-8", "Бухбергер ГМ+сахар, $GF(p)$"),
