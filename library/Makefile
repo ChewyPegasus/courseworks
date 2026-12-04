@@ -63,9 +63,12 @@ clean:
 rebuild: clean build
 
 help:
-	@echo make build  - configure and build (clang++, C++23, Release)
-	@echo make test   - run unit tests (doctest)
-	@echo make demo   - run the demonstration program
-	@echo make bench    - polynomial arithmetic benchmarks, CSV in bench/results
-	@echo make bench-gb - Groebner basis benchmarks and SymPy/FLINT references
-	@echo make plots    - figures and tables for the diploma text
+	$(info make build    - configure and build (clang++, C++23, Release))
+	$(info make test     - run unit tests (doctest))
+	$(info make demo     - run the demonstration program)
+	$(info make bench    - polynomial arithmetic benchmarks, CSV in bench/results)
+	$(info make bench-gb - Groebner basis benchmarks and SymPy/FLINT references)
+	$(info make plots    - figures and tables for the diploma text)
+	$(info make clean    - remove the build directory)
+	$(info make rebuild  - clean and build again)
+	@:
